@@ -93,6 +93,11 @@
 
 # ── third-party apps ────────────────────────────────────────────────────────────
 
+# muxy (music player, ~/workspace/muxy): share events, finished downloads; covers as icons
+[app_muxy]
+    appname = muxy
+    format = "<span size='small' foreground='#cc241d'>󰎇  muxy</span>\n<b>%s</b>\n%b"
+
 [app_signal]
     appname = Signal
     format = "<span size='small' foreground='#8ec07c'>󰭹  signal</span>\n<b>%s</b>\n%b"
