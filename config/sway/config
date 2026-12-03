@@ -1,0 +1,137 @@
+# sway config: the Wayland twin of ~/.config/i3/config (same keys, same look)
+#
+# Mod1 (Alt)   window management
+# Mod4 (Super) system actions (lock, display, bluetooth, vpn, power)
+#
+# Started by start-sway (dotfiles.conf `session = wayland`, or `start-sway` on a console).
+
+# ── Theme from dotfiles.conf ───────────────────────────────────────────────────
+# Window colors, font, floating border width, gaps, wallpaper, cursor, keyboard layout, mouse and
+# touchpad (templates/sway.conf). Edit dotfiles.conf, then run `dotfiles apply`.
+include ~/.config/dotfiles/sway.conf
+
+# Monitor layout in use (written by `displays`, Super+Shift+p): `swaymsg reload` would otherwise
+# put every monitor back to its defaults
+include ~/.local/state/dotfiles/sway-outputs.conf
+
+set $mod Mod1
+set $term ~/.local/bin/terminal.sh
+set $menu rofi -show drun -theme ~/.config/rofi/config.rasi
+
+focus_follows_mouse no
+
+# Tiled windows have no border; floating windows get a thin frame (accent when focused)
+default_border pixel 0
+
+# The pointer hides while typing (xbanish on X11)
+seat * hide_cursor when-typing enable
+
+# ── Autostart ──────────────────────────────────────────────────────────────────
+# Session setup (environment, monitors, theme) lives in start-sway
+# polkit agent and PipeWire, unless the system starts them; the session environment for the
+# portals (screen sharing) (scripts/session-start)
+exec ~/.local/bin/session-start
+exec dunst
+# Monitor hotplug: the saved layout for the connected monitors (or extend), each one's scale
+exec ~/.local/bin/displays watch
+# exec_always: `swaymsg reload` (Alt+Shift+r) brings back a crashed bar or idle daemon
+# Inactive windows slightly dimmed (picom on X11; dotfiles.conf `compositor = off` turns it off)
+exec_always ~/.local/bin/compositor
+exec_always ~/.config/waybar/launch.sh
+
+# ── Screensaver and lock ───────────────────────────────────────────────────────
+# swayidle with the idle times of dotfiles.conf (scripts/idle-setup). Defaults:
+# Idle 60 s:   screensaver (nerdsaver, any input ends it)
+# Idle 300 s:  lock screen, display off
+# Suspend / `loginctl lock-session`: lock immediately, before the system sleeps.
+# Fullscreen windows and programs that ask (videos) keep the screen on.
+exec_always ~/.local/bin/idle-setup
+# a fullscreen window keeps the screen awake (X11: nerdsaver-launch checks for one)
+for_window [all] inhibit_idle fullscreen
+
+mode "nerdsaver" {
+    bindsym Mod4+Shift+F12 mode "default"
+}
+for_window [app_id="^nerdsaver$"] floating enable, border none
+for_window [class="^nerdsaver$"] floating enable, border none
+
+# The display mirror of "Duplicate" (displays, Super+p): fullscreen on its monitor
+for_window [app_id="^at\.yrlf\.wl_mirror$"] border none, inhibit_idle visible
+
+# Terminal tools started from rofi: centered floating window (size: templates/sway.conf)
+
+# ── Workspaces ─────────────────────────────────────────────────────────────────
+set $ws1 "1"
+set $ws2 "2"
+set $ws3 "3"
+set $ws4 "4"
+set $ws5 "5"
+
+# ── Keybinds: windows (Alt) ────────────────────────────────────────────────────
+# Alt + left drag moves a floating window, Alt + right drag resizes it (tiled windows: left drag
+# moves them to another spot in the layout, right drag resizes the split)
+floating_modifier $mod normal
+tiling_drag enable
+bindsym $mod+Return exec $term
+bindsym $mod+d exec $menu
+bindsym $mod+Shift+q kill
+bindsym $mod+Shift+r reload
+bindsym $mod+Shift+e exec ~/.local/bin/power-menu.sh
+bindsym $mod+h focus left
+bindsym $mod+j focus down
+bindsym $mod+k focus up
+bindsym $mod+l focus right
+bindsym $mod+Shift+h move left
+bindsym $mod+Shift+j move down
+bindsym $mod+Shift+k move up
+bindsym $mod+Shift+l move right
+bindsym $mod+Shift+space floating toggle
+bindsym $mod+space focus mode_toggle
+bindsym $mod+f fullscreen
+bindsym $mod+b splith
+bindsym $mod+v splitv
+bindsym $mod+1 workspace number $ws1
+bindsym $mod+2 workspace number $ws2
+bindsym $mod+3 workspace number $ws3
+bindsym $mod+4 workspace number $ws4
+bindsym $mod+5 workspace number $ws5
+bindsym $mod+Shift+1 move container to workspace number $ws1
+bindsym $mod+Shift+2 move container to workspace number $ws2
+bindsym $mod+Shift+3 move container to workspace number $ws3
+bindsym $mod+Shift+4 move container to workspace number $ws4
+bindsym $mod+Shift+5 move container to workspace number $ws5
+
+# ── Keybinds: system (Super, media keys) ───────────────────────────────────────
+bindsym Mod4+l exec ~/.local/bin/lock.sh
+bindsym Mod4+p exec ~/.local/bin/display-select.sh
+bindsym Mod4+Shift+p exec ~/.local/bin/displays
+# XF86Display: dotfiles.conf `display_key` (templates/sway.conf)
+bindsym Mod4+b exec ~/.local/bin/bluetooth-toggle.sh
+bindsym Mod4+v exec ~/.local/bin/vpn
+
+# Volume and brightness show an on-screen bar (dunst); --locked: also on the lock screen
+# (i3lock passes these keys through on X11)
+bindsym --locked XF86AudioRaiseVolume exec ~/.local/bin/volume.sh up
+bindsym --locked XF86AudioLowerVolume exec ~/.local/bin/volume.sh down
+bindsym --locked XF86AudioMute exec ~/.local/bin/volume.sh mute
+bindsym --locked XF86AudioMicMute exec ~/.local/bin/volume.sh mic
+bindsym --locked XF86MonBrightnessUp exec ~/.local/bin/polybar-backlight.sh up
+bindsym --locked XF86MonBrightnessDown exec ~/.local/bin/polybar-backlight.sh down
+
+# Screenshots: full screen / selected region (both also copied to the clipboard)
+bindsym Print exec ~/.local/bin/screenshot.sh
+bindsym Shift+Print exec ~/.local/bin/screenshot.sh --select
+
+# ── Resize mode ────────────────────────────────────────────────────────────────
+bindsym $mod+r mode "resize"
+
+mode "resize" {
+    bindsym h resize shrink width 50px
+    bindsym j resize grow height 50px
+    bindsym k resize shrink height 50px
+    bindsym l resize grow width 50px
+
+    # Return to default mode
+    bindsym Return mode "default"
+    bindsym Escape mode "default"
+}

@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""dotfiles-lock: the lock screen on sway (Wayland), the twin of lock.sh's i3lock-color look.
+
+usage: dotfiles-lock [--daemonize]
+
+  --daemonize   return once the screen is locked (exit 0), or 1 if it could not be locked; the
+                lock screen itself keeps running in the background until unlocked
+
+Called by lock.sh (Super+l, swayidle: idle, suspend, `loginctl lock-session`).
+
+It uses the ext-session-lock-v1 protocol (gtk-session-lock): the compositor shows nothing but
+these surfaces until the lock is released, and keeps the session locked (solid color) if this
+program crashes. The password is checked with PAM (service swaylock, gtklock, i3lock or login:
+the first one in /etc/pam.d), in a thread so the clock keeps running.
+
+What is drawn and how it behaves follows i3lock-color with lock.sh's options:
+                 14:05                    clock (every second)
+           Sunday, 25. October
+   ───────────────▂▅█▅▂──────────────     input line: a key lights up a random spot in the
+                                          accent (backspace: subtle), white while verifying,
+                                          red after a wrong password
+             󰀦  wrong password            status (verifying / wrong / nothing to delete)
+             Caps Lock                    the active lock keys, after a wrong password
+        󰌾  user@host  ·  locked           greeter
+Enter with nothing typed is ignored, Escape and Ctrl+U clear the input, a typed password is
+forgotten after 3 minutes without a key.
+"""
+import ctypes
+import ctypes.util
+import fcntl
+import os
+import random
+import re
+import shlex
+import socket
+import sys
+import threading
+import time
+
+# GTK is loaded after --daemonize forked (GLib starts threads: fork() must come first)
+Gdk = GLib = Gtk = GtkSessionLock = cairo = None
+
+
+def load_gtk():
+    global Gdk, GLib, Gtk, GtkSessionLock, cairo
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GtkSessionLock", "0.1")
+    from gi.repository import Gdk, GLib, Gtk, GtkSessionLock
+    import cairo
+
+NAME = "dotfiles-lock"
+HOME = os.path.expanduser("~")
+
+# ── theme (lock.sh's defaults when theme.sh is missing) ─────────────────────────
+
+DF = {"BG": "#191c1c", "OVERLAY": "#313838", "FG": "#ebdbb2", "SUBTLE": "#a89984", "MUTED": "#7c6f64",
+      "ACCENT": "#cc241d", "RED": "#cc241d", "RED_HI": "#fb4934", "YELLOW_HI": "#fabd2f",
+      "FONT": "JetBrainsMono Nerd Font", "SCALE_PCT": "100"}
+
+
+def load_theme():
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "dotfiles", "theme.sh")
+    try:
+        for line in open(path, encoding="utf-8"):
+            m = re.match(r"^DF_([A-Z0-9_]+)=(.*)$", line.rstrip("\n"))
+            if m and m.group(1) in DF:
+                try:
+                    DF[m.group(1)] = (shlex.split(m.group(2)) or [""])[0]
+                except ValueError:
+                    pass
+    except OSError:
+        pass
+
+
+def rgb(name, default):
+    v = DF.get(name, "")
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+        v = default
+    return tuple(int(v[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+
+# ── PAM (libpam via ctypes) ─────────────────────────────────────────────────────
+
+class PamMessage(ctypes.Structure):
+    _fields_ = [("msg_style", ctypes.c_int), ("msg", ctypes.c_char_p)]
+
+
+class PamResponse(ctypes.Structure):
+    _fields_ = [("resp", ctypes.c_void_p), ("resp_retcode", ctypes.c_int)]
+
+
+CONV_FUNC = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.POINTER(PamMessage)),
+                             ctypes.POINTER(ctypes.POINTER(PamResponse)), ctypes.c_void_p)
+
+
+class PamConv(ctypes.Structure):
+    _fields_ = [("conv", CONV_FUNC), ("appdata_ptr", ctypes.c_void_p)]
+
+
+PAM_PROMPT_ECHO_OFF, PAM_PROMPT_ECHO_ON = 1, 2
+PAM_REFRESH_CRED = 0x0010
+
+
+def pam_service():
+    for s in ("dotfiles-lock", "swaylock", "gtklock", "i3lock", "login"):
+        if os.path.exists(os.path.join("/etc/pam.d", s)) or os.path.exists(os.path.join("/usr/lib/pam.d", s)):
+            return s
+    return "login"
+
+
+def pam_check(user, password):
+    """True if PAM accepts the password (bytes) for user."""
+    try:
+        libpam = ctypes.CDLL(ctypes.util.find_library("pam") or "libpam.so.0")
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+    except OSError:
+        return False
+    libc.calloc.restype = ctypes.c_void_p
+    libc.calloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    libc.strdup.restype = ctypes.c_void_p
+    libc.strdup.argtypes = [ctypes.c_char_p]
+    libpam.pam_start.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(PamConv),
+                                 ctypes.POINTER(ctypes.c_void_p)]
+    libpam.pam_authenticate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libpam.pam_setcred.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libpam.pam_end.argtypes = [ctypes.c_void_p, ctypes.c_int]
+
+    @CONV_FUNC
+    def conv(n, msgs, resp, _):
+        arr = libc.calloc(n, ctypes.sizeof(PamResponse))
+        if not arr:
+            return 5                               # PAM_BUF_ERR
+        out = ctypes.cast(arr, ctypes.POINTER(PamResponse))
+        for i in range(n):
+            if msgs[i].contents.msg_style in (PAM_PROMPT_ECHO_OFF, PAM_PROMPT_ECHO_ON):
+                out[i].resp = libc.strdup(password)
+        resp[0] = out
+        return 0
+
+    handle = ctypes.c_void_p()
+    c = PamConv(conv, None)
+    if libpam.pam_start(pam_service().encode(), user.encode(), ctypes.byref(c), ctypes.byref(handle)) != 0:
+        return False
+    rc = libpam.pam_authenticate(handle, 0)
+    if rc == 0:
+        libpam.pam_setcred(handle, PAM_REFRESH_CRED)
+    libpam.pam_end(handle, rc)
+    return rc == 0
+
+
+# ── the lock screen ─────────────────────────────────────────────────────────────
+
+BAR_COUNT = 48
+
+
+class Locker:
+    def __init__(self, ready_fd=None):
+        load_theme()
+        try:
+            s = int(DF["SCALE_PCT"])
+        except ValueError:
+            s = 100
+        self.s = (s if 50 <= s <= 400 else 100) / 100
+        self.font = DF["FONT"] or "JetBrainsMono Nerd Font"
+        self.col = {k: rgb(k, d) for k, d in (("BG", "#191c1c"), ("OVERLAY", "#313838"), ("FG", "#ebdbb2"),
+                                               ("SUBTLE", "#a89984"), ("MUTED", "#7c6f64"), ("ACCENT", "#cc241d"),
+                                               ("RED", "#cc241d"), ("RED_HI", "#fb4934"),
+                                               ("YELLOW_HI", "#fabd2f"))}
+        self.user = os.environ.get("USER") or ""
+        if not self.user:
+            import pwd
+            self.user = pwd.getpwuid(os.getuid()).pw_name
+        self.greeter = "\U000F033E  %s@%s  \u00b7  locked" % (self.user, socket.gethostname())
+        self.password = bytearray()
+        self.auth = "idle"          # idle | verify | wrong
+        self.unlock = "started"     # started | key | backspace | nothing
+        self.modifiers = ""
+        self.heights = [0.0] * BAR_COUNT
+        self.shown = [0.0] * BAR_COUNT
+        self.shown_hl = "key"
+        self.timers = {}
+        self.windows = {}
+        self.ready_fd = ready_fd
+        self.locked = False
+        self.display = Gdk.Display.get_default()
+        self.lock = GtkSessionLock.prepare_lock()
+        self.lock.connect("locked", self.on_locked)
+        self.lock.connect("finished", self.on_finished)
+
+    # sizes from lock.sh: logical px (sway scales the surfaces per monitor)
+    def px(self, v):
+        return round(v * self.s)
+
+    def start(self):
+        self.lock.lock_lock()
+        for i in range(self.display.get_n_monitors()):
+            self.add_monitor(self.display.get_monitor(i))
+        self.display.connect("monitor-added", lambda _d, m: self.add_monitor(m))
+        self.display.connect("monitor-removed", lambda _d, m: self.remove_monitor(m))
+        GLib.timeout_add(1000 - int(time.time() * 1000) % 1000 + 5, self.tick)
+
+    def add_monitor(self, mon):
+        if mon in self.windows:
+            return
+        w = Gtk.Window()
+        area = Gtk.DrawingArea()
+        area.connect("draw", self.draw)
+        w.add(area)
+        w.connect("key-press-event", self.on_key)
+        w.connect("realize", lambda win: win.get_window().set_cursor(
+            Gdk.Cursor.new_from_name(self.display, "none")))
+        self.lock.new_surface(w, mon)
+        w.show_all()
+        self.windows[mon] = w
+
+    def remove_monitor(self, mon):
+        w = self.windows.pop(mon, None)
+        if w is not None:
+            w.destroy()
+
+    def on_locked(self, *_):
+        self.locked = True
+        flag = locked_flag()
+        try:
+            open(flag, "w").close()
+        except OSError:
+            pass
+        if self.ready_fd is not None:
+            try:
+                os.write(self.ready_fd, b"locked\n")
+                os.close(self.ready_fd)
+            except OSError:
+                pass
+            self.ready_fd = None
+
+    def on_finished(self, *_):
+        # the compositor refused (another locker holds it) or ended the lock
+        if not self.locked:
+            print("%s: the session could not be locked" % NAME, file=sys.stderr)
+            self.quit(2)
+        else:
+            self.quit(0)
+
+    def quit(self, rc):
+        self.rc = rc
+        Gtk.main_quit()
+
+    # ── state, like i3lock-color's ──
+    def frame(self):
+        """One redraw: i3lock-color adds the key's peak, draws, then lowers every bar by the
+        periodic step; the bars fall with each redraw (keys, timers, the clock)."""
+        if self.unlock in ("key", "backspace"):
+            i = random.randrange(BAR_COUNT)
+            mx, step = self.px(18), self.px(4)
+            for d in range(int(mx / step) + 1):
+                h = max(0, mx - step * d)
+                for j in ((i - d) % BAR_COUNT, (i + d) % BAR_COUNT):
+                    self.heights[j] = max(self.heights[j], h)
+                if h == 0:
+                    break
+        self.shown = list(self.heights)
+        self.shown_hl = self.unlock
+        self.heights = [h - 6 * self.s if h > 0 else h for h in self.heights]
+        for w in self.windows.values():
+            w.queue_draw()
+
+    def timer(self, name, secs, fn):
+        old = self.timers.pop(name, None)
+        if old:
+            GLib.source_remove(old)
+        if secs is None:
+            return
+
+        def run():
+            self.timers.pop(name, None)
+            fn()
+            return False
+        self.timers[name] = GLib.timeout_add(int(secs * 1000), run)
+
+    def tick(self):
+        self.frame()
+        GLib.timeout_add(1000 - int(time.time() * 1000) % 1000 + 5, self.tick)
+        return False
+
+    def clear_input(self):
+        for i in range(len(self.password)):
+            self.password[i] = 0
+        self.password = bytearray()
+
+    def clear_indicator(self):
+        self.unlock = "started"
+        self.frame()
+
+    def on_key(self, _w, ev):
+        if self.auth == "verify":
+            return True
+        key = ev.keyval
+        ctrl = bool(ev.state & Gdk.ModifierType.CONTROL_MASK)
+        if key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) or (ctrl and key in (Gdk.KEY_j, Gdk.KEY_m)):
+            if not self.password:
+                return True                     # --ignore-empty-password
+            self.verify()
+            return True
+        if key == Gdk.KEY_Escape or (ctrl and key == Gdk.KEY_u):
+            self.clear_input()
+            self.clear_indicator()
+            return True
+        if key in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+            return True
+        if key == Gdk.KEY_BackSpace or (ctrl and key == Gdk.KEY_h):
+            if not self.password:
+                self.unlock = "nothing"
+                self.frame()
+                self.timer("indicator", 1.0, self.clear_indicator)
+                return True
+            # one UTF-8 character back
+            n = len(self.password) - 1
+            while n > 0 and self.password[n] & 0xC0 == 0x80:
+                n -= 1
+            for i in range(n, len(self.password)):
+                self.password[i] = 0
+            del self.password[n:]
+            self.unlock = "backspace"
+            self.frame()
+            self.unlock = "pressed"
+            self.timer("indicator", 1.0, self.clear_indicator)
+            return True
+        uc = Gdk.keyval_to_unicode(key)
+        if not uc or uc < 0x20 or uc == 0x7F or len(self.password) > 500:
+            return True
+        self.password += chr(uc).encode()
+        self.unlock = "key"
+        self.frame()
+        self.unlock = "pressed"
+        self.timer("redraw", 0.25, self.frame)
+        self.timer("indicator", None, None)
+        self.timer("discard", 180, self.clear_input)
+        return True
+
+    def verify(self):
+        self.timer("wrong", None, None)
+        self.auth, self.unlock = "verify", "started"
+        self.frame()
+        pw = bytes(self.password)
+        self.clear_input()
+
+        def work():
+            ok = pam_check(self.user, pw)
+            GLib.idle_add(self.verified, ok)
+        threading.Thread(target=work, daemon=True).start()
+
+    def verified(self, ok):
+        if ok:
+            self.lock.unlock_and_destroy()
+            for w in list(self.windows.values()):
+                w.destroy()
+            self.windows.clear()
+            self.display.sync()
+            self.quit(0)
+            return False
+        keymap = Gdk.Keymap.get_for_display(self.display)
+        mods = []
+        if keymap.get_caps_lock_state():
+            mods.append("Caps Lock")
+        if keymap.get_num_lock_state():
+            mods.append("Num Lock")
+        self.modifiers = ", ".join(mods)
+        self.auth = "wrong"
+        self.frame()
+        self.timer("wrong", 2.0, self.clear_wrong)
+        return False
+
+    def clear_wrong(self):
+        self.auth = "idle"
+        self.modifiers = ""
+        self.frame()
+
+    # ── drawing ──
+    def text(self, cr, s, size, color, x, y):
+        """Centered on x by the advance, y = baseline (i3lock-color's draw_text)."""
+        cr.select_font_face(self.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(size)
+        ext = cr.text_extents(s)
+        cr.set_source_rgb(*color)
+        cr.move_to(x - ext.x_advance / 2, y)
+        cr.show_text(s)
+        return x, y
+
+    def draw(self, area, cr):
+        w, h = area.get_allocated_width(), area.get_allocated_height()
+        px = self.px
+        cr.set_source_rgb(*self.col["BG"])
+        cr.paint()
+        cx, mid = w / 2, h / 2
+        opts = cairo.FontOptions()
+        opts.set_antialias(cairo.ANTIALIAS_GRAY)
+        cr.set_font_options(opts)
+        # clock and date
+        tx, ty = self.text(cr, time.strftime("%H:%M"), px(72), self.col["FG"], cx, mid - px(24))
+        self.text(cr, time.strftime("%A, %d. %B"), px(16), self.col["SUBTLE"], tx, ty + px(40))
+        # input line: base line, then the lit bars (both directions from it)
+        total = px(480)
+        bx, by = cx - px(240), mid + px(64)
+        base = {"verify": self.col["FG"], "wrong": self.col["RED"]}.get(self.auth, self.col["OVERLAY"])
+        cr.set_source_rgb(*base)
+        bw = px(2)
+        cr.rectangle(bx, by - bw / 2, total, bw)
+        cr.fill()
+        cr.set_source_rgb(*(self.col["SUBTLE"] if self.shown_hl == "backspace" else self.col["ACCENT"]))
+        step = total / BAR_COUNT
+        for i, hgt in enumerate(self.shown):
+            if hgt > 0:
+                cr.rectangle(bx + i * step, by - hgt, step, hgt * 2)
+        cr.fill()
+        # status
+        status = None
+        if self.auth == "verify":
+            status = ("\U000F0306  verifying", self.col["FG"])
+        elif self.auth == "wrong":
+            status = ("\U000F0026  wrong password", self.col["RED_HI"])
+        elif self.unlock == "nothing":
+            status = ("\U000F030C  nothing to delete", self.col["RED_HI"])
+        if status:
+            self.text(cr, status[0], px(14), status[1], cx, mid + px(116))
+        if self.modifiers:
+            self.text(cr, self.modifiers, px(12), self.col["YELLOW_HI"], cx, mid + px(144))
+        self.text(cr, self.greeter, px(13), self.col["MUTED"], cx, h - px(48))
+        return True
+
+
+def runtime_dir():
+    d = os.environ.get("XDG_RUNTIME_DIR", "")
+    try:
+        st = os.stat(d) if d else None
+    except OSError:
+        st = None
+    if st is not None and os.path.isdir(d) and st.st_uid == os.getuid() and not st.st_mode & 0o077:
+        return d
+    d = os.path.join(HOME, ".cache", NAME)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def locked_flag():
+    tag = re.sub(r"[^A-Za-z0-9]", "_", os.environ.get("WAYLAND_DISPLAY", ""))
+    return os.path.join(runtime_dir(), "%s-%s.locked" % (NAME, tag))
+
+
+def set_name():
+    """comm = dotfiles-lock, so `pgrep -x dotfiles-lock` finds it (not just "python3")."""
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+        libc.prctl(15, NAME.encode(), 0, 0, 0)           # PR_SET_NAME
+    except (OSError, AttributeError):
+        pass
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return 0
+    set_name()
+    tag = re.sub(r"[^A-Za-z0-9]", "_", os.environ.get("WAYLAND_DISPLAY", ""))
+    lockfile = open(os.path.join(runtime_dir(), "%s-%s.lock" % (NAME, tag)), "w")
+    try:
+        fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0                     # locked already
+    ready = None
+    if "--daemonize" in argv:
+        r, ready = os.pipe()
+        if os.fork():
+            # the parent: wait until the child says the screen is locked
+            os.close(ready)
+            lockfile.close()
+            data = b""
+            while True:
+                chunk = os.read(r, 64)
+                if not chunk:
+                    break
+                data += chunk
+            return 0 if b"locked" in data else 1
+        os.close(r)
+        os.setsid()
+    try:
+        load_gtk()
+    except (ImportError, ValueError) as e:
+        print("%s: %s (needs gtk-session-lock)" % (NAME, e), file=sys.stderr)
+        return 2
+    if not GtkSessionLock.is_supported():
+        print("%s: the compositor has no ext-session-lock-v1" % NAME, file=sys.stderr)
+        return 2
+    lk = Locker(ready)
+    lk.rc = 1
+    lk.start()
+    # SIGTERM (swayidle's unlock: `loginctl unlock-session`) unlocks properly; a locker that
+    # just died would leave the session locked (sway keeps it so)
+    import signal
+    try:
+        from gi.repository import GLibUnix
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: lk.verified(True) and False)
+    except ImportError:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: lk.verified(True) and False)
+    try:
+        Gtk.main()
+    finally:
+        try:
+            os.unlink(locked_flag())
+        except OSError:
+            pass
+    return lk.rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,89 @@
+/* waybar  ·  the look of polybar: sharp capsules on the bar background
+ *
+ * Colors (@bg @surface @accent ...), the font and the sizes come from dotfiles.conf
+ * (~/.config/dotfiles/waybar.css, templates/waybar.css). Padding is spaces in the modules'
+ * "format" (config.jsonc), so everything is measured in cells like on polybar (polybar-fit).
+ */
+@import url("../dotfiles/waybar.css");
+
+* {
+    border: none;
+    border-radius: 0;
+    min-height: 0;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+window#waybar {
+    background: @bg;
+    color: @fg;
+}
+
+tooltip {
+    background: @bg;
+    border: 1px solid @overlay;
+}
+
+/* ── workspaces: accent block = focused ───────────────────────────────────── */
+#workspaces button {
+    background: transparent;
+    color: @muted;
+    transition: none;
+}
+#workspaces button:hover {
+    background: @surface;
+    box-shadow: none;
+}
+/* visible on another monitor */
+#workspaces button.visible {
+    background: @overlay;
+    color: @fg;
+}
+#workspaces button.focused {
+    background: @accent;
+    color: @on_accent;
+}
+#workspaces button.urgent {
+    background: @orange;
+    color: @bg;
+}
+
+/* binding mode (resize, ...) */
+#mode {
+    background: @yellow_hi;
+    color: @bg;
+}
+
+/* ── capsules ─────────────────────────────────────────────────────────────── */
+#custom-music,
+#tray,
+#custom-wlan, #custom-ip, #custom-vpn, #custom-bluetooth,
+#custom-volume, #custom-backlight,
+#custom-cpu, #custom-memory, #custom-temp,
+#custom-battery {
+    background: @surface;
+    color: @fg;
+}
+
+/* low battery: the whole capsule red */
+#custom-battery.alert {
+    background: @red;
+}
+
+#tray > .needs-attention {
+    background: @orange;
+}
+
+/* clock: red block, mirrors the focused workspace on the left */
+#custom-date {
+    background: @accent;
+    color: @on_accent;
+}
+
+#custom-fit {
+    padding: 0;
+    margin: 0;
+}

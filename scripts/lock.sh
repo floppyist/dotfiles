@@ -1,13 +1,60 @@
 #!/usr/bin/env bash
-# Lock the screen with i3lock-color.
+# Lock the screen with i3lock-color (X11) or dotfiles-lock (sway, the same look).
 #
-# Called directly (Super+l) and by xss-lock (idle timeout, suspend, loginctl lock-session).
+# Called directly (Super+l) and by xss-lock / swayidle (idle timeout, suspend, loginctl lock-session).
 # - With `xss-lock --transfer-sleep-lock`, the sleep delay is released only after the
 #   screen is locked, so no screen content is visible on resume.
 # - If i3lock-color fails to start (e.g. unknown option), plain i3lock is used.
 #   If that fails too, a critical notification says so: the screen is NOT locked.
 # - Notifications are paused while locked (content stays hidden) and resumed on every exit path.
 set -u
+
+# ── Wayland (sway): dotfiles-lock, the same look with gtk-session-lock ──────────────
+# Usage there: lock.sh [--until-locked]
+#   --until-locked   return as soon as the screen is locked (swayidle before-sleep: the system
+#                    suspends only then); the lock itself goes on in the background
+# Fallback: swaylock (no gtk-session-lock), else a critical notification.
+if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+    HERE=$(dirname "$(readlink -f "$0")")
+    DF_BG="#191c1c"
+    # shellcheck source=/dev/null
+    . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
+    bg=${DF_BG#\#}
+    [[ $bg =~ ^[0-9a-fA-F]{6}$ ]] || bg=191c1c
+    lockers() { pgrep -xu "$EUID" 'dotfiles-lock|swaylock' >/dev/null; }
+    if [[ ${1-} == --until-locked ]]; then
+        lockers || setsid -f "$0" >/dev/null 2>&1
+        # dotfiles-lock marks the moment the compositor reports the lock
+        rt=${XDG_RUNTIME_DIR:-$HOME/.cache/dotfiles-lock}
+        flag="$rt/dotfiles-lock-${WAYLAND_DISPLAY//[^A-Za-z0-9]/_}.locked"
+        for _ in {1..50}; do
+            [[ -e $flag ]] && exit 0
+            pgrep -xu "$EUID" swaylock >/dev/null && { sleep 0.5; exit 0; }
+            sleep 0.1
+        done
+        exit 0
+    fi
+    lockers && exit 0
+    command -v dunstctl >/dev/null && dunstctl set-paused true
+    trap 'command -v dunstctl >/dev/null && dunstctl set-paused false' EXIT
+    "$HERE/dotfiles-lock"
+    rc=$?
+    # 2: it could not lock (no gtk-session-lock, the compositor refused); 0 = unlocked
+    if (( rc == 2 )) || (( rc == 1 )); then
+        if lockers; then
+            # lost a race against another locker: that one holds the screen
+            trap - EXIT
+            exit 0
+        fi
+        swaylock -c "$bg" || {
+            command -v dunstctl >/dev/null && dunstctl set-paused false
+            trap - EXIT
+            notify-send -a system -u critical "Lock failed" "No lock screen could start. The screen is NOT locked." >/dev/null 2>&1
+            exit 1
+        }
+    fi
+    exit 0
+fi
 
 pgrep -xu "$EUID" i3lock >/dev/null && exit 0
 

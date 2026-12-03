@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""sway-dim: windows without focus at 95 % opacity on sway (what picom's `!focused` rule does
+on X11, config/picom/picom.conf). Bars, menus, notifications and the lock screen are layer-shell
+surfaces there and never dimmed.
+
+Usage: sway-dim          follow the focus (started by `compositor` inside sway)
+       sway-dim --off    every window back to full opacity
+
+Talks to sway's IPC socket directly (no i3ipc module): GET_TREE once, then window events.
+Exits when sway goes away.
+"""
+import json
+import os
+import socket
+import struct
+import sys
+
+DIM = 0.95
+MAGIC = b"i3-ipc"
+RUN_COMMAND, SUBSCRIBE, GET_TREE = 0, 2, 4
+
+
+def connect():
+    path = os.environ.get("SWAYSOCK")
+    if not path:
+        sys.exit("sway-dim: SWAYSOCK is not set (not inside sway)")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.connect(path)
+    return s
+
+
+def send(s, kind, payload=""):
+    data = payload.encode()
+    s.sendall(MAGIC + struct.pack("=II", len(data), kind) + data)
+
+
+def recv_exact(s, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = s.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("sway closed the socket")
+        buf += chunk
+    return buf
+
+
+def recv(s):
+    head = recv_exact(s, 14)
+    if head[:6] != MAGIC:
+        raise ConnectionError("bad reply")
+    n, kind = struct.unpack("=II", head[6:])
+    return kind, json.loads(recv_exact(s, n) or b"null")
+
+
+def request(s, kind, payload=""):
+    send(s, kind, payload)
+    return recv(s)[1]
+
+
+def windows(node):
+    """Every window (a leaf with a pid) in the tree, tiled and floating."""
+    kids = (node.get("nodes") or []) + (node.get("floating_nodes") or [])
+    if not kids and node.get("type") in ("con", "floating_con") and node.get("pid"):
+        yield node
+    for k in kids:
+        yield from windows(k)
+
+
+def opacity(s, con_id, value):
+    request(s, RUN_COMMAND, "[con_id=%d] opacity %s" % (con_id, value))
+
+
+def main(argv):
+    cmd = connect()
+    tree = request(cmd, GET_TREE)
+    if "--off" in argv:
+        for w in windows(tree):
+            opacity(cmd, w["id"], "1")
+        return 0
+    focused = None
+    for w in windows(tree):
+        if w.get("focused"):
+            focused = w["id"]
+        opacity(cmd, w["id"], "1" if w.get("focused") else DIM)
+    ev = connect()
+    send(ev, SUBSCRIBE, json.dumps(["window"]))
+    if not (recv(ev)[1] or {}).get("success"):
+        return 1
+    while True:
+        try:
+            _, e = recv(ev)
+        except (ConnectionError, OSError, ValueError):
+            return 0
+        con = (e or {}).get("container") or {}
+        cid = con.get("id")
+        if not isinstance(cid, int):
+            continue
+        change = e.get("change")
+        try:
+            if change == "focus":
+                if focused is not None and focused != cid:
+                    opacity(cmd, focused, DIM)
+                opacity(cmd, cid, "1")
+                focused = cid
+            elif change == "new" and not con.get("focused"):
+                opacity(cmd, cid, DIM)
+            elif change == "close" and cid == focused:
+                focused = None
+        except (ConnectionError, OSError, ValueError):
+            return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(0)
+    except (ConnectionError, OSError) as e:
+        sys.exit("sway-dim: %s" % e)

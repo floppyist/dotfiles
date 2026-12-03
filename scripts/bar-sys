@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# CPU, memory, temperature and the clock for waybar (custom modules, return-type json). Polybar
+# has these built in (internal/cpu, ...); waybar's own modules cannot be hidden by polybar-fit, so
+# these are small loops with the same look: they read /proc and /sys with bash builtins and never
+# start a program, like polybar's modules.
+#
+# Usage: bar-sys cpu|memory|temp|date
+#   cpu      "<oct-cpu>  12%" every 2 s; from 85 % icon and value red
+#   memory   "<fa-memory>  45%" (used = total - available) every 5 s; from 90 % red
+#   temp     "<thermometer> 52°C" from dotfiles.conf `temperature_sensor` every 5 s; from 80 °C red
+#   date     "HH:MM", or "Mon 02.12.2026  HH:MM" while the long form is on (a click: polybar-fit
+#            --toggle-date); checked every second, printed only when it changes
+# polybar-fit hides them when the bar would overflow (scripts/lib/bar.sh).
+set -u
+
+DF_AQUA_HI="#8ec07c" DF_PURPLE_HI="#d3869b" DF_ORANGE_HI="#fe8019" DF_RED_HI="#fb4934"
+DF_TEMPERATURE_PATH=""
+# shellcheck source=/dev/null
+. "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
+
+# shellcheck source=lib/bar.sh
+. "$(dirname "$(readlink -f "$0")")/lib/bar.sh" || exit 1
+
+what=${1:-}
+case $what in
+    cpu|memory|temp|date) ;;
+    *) echo "usage: bar-sys cpu|memory|temp|date" >&2; exit 2 ;;
+esac
+bar_init "$what"
+
+trap 'exit 0' PIPE TERM INT HUP
+parent=$PPID
+orphaned() {
+    local stat
+    read -r stat < "/proc/$BASHPID/stat" || return 0
+    stat=${stat##*) }
+    set -- $stat
+    [[ "$2" != "$parent" ]]
+}
+
+# a read that never gets data: sleeps without a process
+exec {SLEEP}<> <(:)
+nap() { read -r -t "$1" -u "$SLEEP" _; }
+
+# oct-cpu U+F4BC, fa-memory U+EFC5 (as bytes: private use glyphs get lost in editors and tools)
+ICON_CPU=$'\xef\x92\xbc' ICON_MEM=$'\xee\xbf\x85'
+
+# polybar's label-warn: icon and value red
+warn_text() {   # ICON COLOR VALUE WARN
+    if (( $4 )); then
+        printf -v REPLY '%%{F%s}%s%%{F-}%%{F%s}%s%%{F-}' "$DF_RED_HI" "$1" "$DF_RED_HI" "$3"
+    else
+        printf -v REPLY '%%{F%s}%s%%{F-}%s' "$2" "$1" "$3"
+    fi
+}
+
+cpu() {
+    local line a b c d e f g h tot idle ptot=0 pidle=0 pct
+    while true; do
+        read -r line < /proc/stat
+        read -r _ a b c d e f g h _ <<< "$line"
+        tot=$(( a + b + c + d + e + f + g + h )) idle=$(( d + e ))
+        if (( tot > ptot )); then
+            pct=$(( (100 * ((tot - ptot) - (idle - pidle)) + (tot - ptot) / 2) / (tot - ptot) ))
+            (( ptot )) || pct=0
+            warn_text "$ICON_CPU  " "$DF_AQUA_HI" "$pct%" $(( pct >= 85 ))
+            bar_show "$REPLY"
+        fi
+        ptot=$tot pidle=$idle
+        nap 2
+        orphaned && exit 0
+    done
+}
+
+memory() {
+    local k v total=0 avail=0 pct
+    while true; do
+        total=0 avail=0
+        while read -r k v _; do
+            case $k in
+                MemTotal:) total=$v ;;
+                MemAvailable:) avail=$v; break ;;
+            esac
+        done < /proc/meminfo
+        if (( total > 0 )); then
+            pct=$(( (100 * (total - avail) + total / 2) / total ))
+            warn_text "$ICON_MEM  " "$DF_PURPLE_HI" "$pct%" $(( pct >= 90 ))
+            bar_show "$REPLY"
+        fi
+        nap 5
+        orphaned && exit 0
+    done
+}
+
+temp() {
+    local raw c i icons=("󱃃 " "󰔏 " "󱃂 ")
+    [[ $DF_TEMPERATURE_PATH == /sys/* && -r $DF_TEMPERATURE_PATH ]] || { bar_show ""; exec sleep infinity; }
+    while true; do
+        raw=""
+        read -r raw < "$DF_TEMPERATURE_PATH" 2>/dev/null
+        if [[ $raw =~ ^-?[0-9]{1,7}$ ]]; then
+            c=$(( (raw + 500) / 1000 ))
+            # polybar's ramp: base 0 °C to warn 80 °C in three steps
+            i=$(( c * 3 / 80 ))
+            (( i < 0 )) && i=0
+            (( i > 2 )) && i=2
+            if (( c >= 80 )); then
+                printf -v REPLY '%%{F%s}%s%%{F-}%%{F%s}%s°C%%{F-}' "$DF_ORANGE_HI" "${icons[i]}" "$DF_RED_HI" "$c"
+            else
+                printf -v REPLY '%%{F%s}%s%%{F-}%s°C' "$DF_ORANGE_HI" "${icons[i]}" "$c"
+            fi
+            bar_show "$REPLY"
+        fi
+        nap 5
+        orphaned && exit 0
+    done
+}
+
+date_loop() {
+    local us w
+    # the long form is polybar-fit's decision (it makes room first); USR1 re-reads it
+    trap 'bar_view; date_now; bar_show "$REPLY"; bar_print' USR1
+    while true; do
+        date_now
+        bar_show "$REPLY"
+        # wake up right after the next full second
+        us=${EPOCHREALTIME#*[.,]}
+        w=$(( 1001000 - 10#$us ))
+        printf -v w '%d.%06d' $(( w / 1000000 )) $(( w % 1000000 ))
+        nap "$w"
+        orphaned && exit 0
+    done
+}
+
+date_now() {
+    if (( BAR_LONG )); then
+        printf -v REPLY '%(%a %d.%m.%Y  %H:%M)T' -1
+    else
+        printf -v REPLY '%(%H:%M)T' -1
+    fi
+}
+
+case $what in
+    cpu) cpu ;;
+    memory) memory ;;
+    temp) temp ;;
+    date) date_loop ;;
+esac

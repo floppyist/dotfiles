@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """snip - choose a region of a frozen screenshot (Shift+Print)
 
-usage: snip FULL.png OUT.png
+usage: snip FULL.png OUT.png         X11
+       snip DIR OUT.png              sway: DIR holds one capture per monitor, NAME.png (grim -o)
 
 FULL.png is a capture of the whole X screen (screenshot.sh takes it with scrot). snip lays it
 over the screen, dimmed, so everything stays frozen while you choose:
@@ -20,6 +21,11 @@ after a few seconds without input, before the screensaver would start.
 
 Unlike `scrot --select --freeze` (which grabs the whole X server, so neither picom could draw
 the frame nor xbanish bring the pointer back) this is an ordinary override-redirect window.
+
+On sway every monitor gets a layer-shell overlay (gtk-layer-shell) with its own capture at its
+own resolution; coordinates are sway's logical ones, a region is taken from the monitor it is
+mostly on, in that monitor's pixels. The lock screen covers the overlay there (session lock), so
+nothing has to give way to it, but snip still cancels the same way.
 """
 import json
 import os
@@ -28,7 +34,9 @@ import shlex
 import subprocess
 import sys
 
-os.environ["GDK_SCALE"] = "1"       # coordinates in pixels of the capture, also on HiDPI setups
+WAYLAND = len(sys.argv) > 1 and os.path.isdir(sys.argv[1])
+if not WAYLAND:
+    os.environ["GDK_SCALE"] = "1"   # coordinates in pixels of the capture, also on HiDPI setups
 
 import gi  # noqa: E402
 
@@ -39,6 +47,13 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 import cairo  # noqa: E402
+GtkLayerShell = None
+if WAYLAND:
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell  # noqa: E402
+    except (ImportError, ValueError):
+        GtkLayerShell = None
 
 DRAG = 4            # px the pointer has to move before a press becomes a region
 DIM = 0.55          # opacity of the bg color over everything outside the selection
@@ -135,6 +150,56 @@ def i3_windows():
     return found
 
 
+def sway_tree():
+    try:
+        out = subprocess.run(["swaymsg", "-r", "-t", "get_tree"], capture_output=True, timeout=2).stdout
+        return json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+
+def sway_windows(tree):
+    """sway: client areas (logical px) of the visible windows, from bottom to top."""
+    found = []
+
+    def client(n):
+        r, w = n["rect"], n.get("window_rect") or {}
+        if w.get("width", 0) > 0 and w.get("height", 0) > 0:
+            return (r["x"] + w["x"], r["y"] + w["y"], w["width"], w["height"])
+        return (r["x"], r["y"], r["width"], r["height"])
+
+    def fullscreen(n):
+        if n.get("fullscreen_mode"):
+            return n
+        for k in n.get("nodes", []) + n.get("floating_nodes", []):
+            f = fullscreen(k)
+            if f:
+                return f
+        return None
+
+    def visit(n):
+        if n.get("pid") and not n.get("nodes"):
+            found.append(client(n))
+        kids = n.get("nodes", [])
+        if n.get("layout") in ("tabbed", "stacked") and kids:
+            front = (n.get("focus") or [kids[0]["id"]])[0]
+            kids = [k for k in kids if k["id"] == front] or kids[:1]
+        for k in kids:
+            visit(k)
+        rank = {f: i for i, f in enumerate(n.get("focus", []))}
+        for k in sorted(n.get("floating_nodes", []), key=lambda k: -rank.get(k["id"], len(rank))):
+            visit(k)
+
+    for output in tree.get("nodes", []):
+        if output.get("name", "").startswith("__"):
+            continue
+        shown = (output.get("focus") or [None])[0]
+        for ws in output.get("nodes", []):
+            if ws["id"] == shown:
+                visit(fullscreen(ws) or ws)
+    return found
+
+
 def inside(r, x, y):
     return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 
@@ -148,6 +213,7 @@ class Scene:
         self.windows, self.t = windows, t
         self.s = min(4.0, max(0.5, float(t["scale"])))    # dotfiles.conf `scale`
         self.ptr = ptr
+        self.images = None          # sway: [(monitor, surface, factor)] instead of one image
         self.press = None           # where button 1 went down
         self.dragging = False
         self.hint_mon = self.monitor_at(*ptr)
@@ -255,8 +321,20 @@ class Scene:
         t = self.t
         bw = max(1, int(t["border_px"]))
         rect = self.target()
-        cr.set_source_surface(self.image, 0, 0)
-        cr.paint()
+        if self.images:
+            for (mx, my, mw, mh), surf, f in self.images:
+                cr.save()
+                cr.rectangle(mx, my, mw, mh)
+                cr.clip()
+                cr.translate(mx, my)
+                cr.scale(1 / f, 1 / f)
+                cr.set_source_surface(surf, 0, 0)
+                cr.get_source().set_filter(cairo.FILTER_GOOD)
+                cr.paint()
+                cr.restore()
+        else:
+            cr.set_source_surface(self.image, 0, 0)
+            cr.paint()
         # dim everything but the target
         cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
         cr.rectangle(0, 0, self.W, self.H)
@@ -426,6 +504,140 @@ class Overlay(Gtk.Window):
         Gtk.main_quit()
 
 
+class LayerOverlay:
+    """sway: one layer-shell overlay per monitor, all showing one Scene in logical coordinates."""
+
+    def __init__(self, shots, out, t):
+        # shots: [(name, (x, y, w, h) logical, pixbuf)]
+        self.shots, self.out, self.result = shots, out, 1
+        self.done = False
+        disp = Gdk.Display.get_default()
+        tree = sway_tree()
+        monitors = [g for _, g, _ in shots]
+        W = max(x + w for x, y, w, h in monitors)
+        H = max(y + h for x, y, w, h in monitors)
+        # no pointer position before the first motion: the middle of the focused monitor
+        focused = next((o.get("rect") for o in tree.get("nodes", []) if o.get("focused")
+                        or any(w.get("focused") for w in o.get("nodes", []))), None)
+        fx, fy, fw, fh = (focused["x"], focused["y"], focused["width"], focused["height"]) if focused \
+            else monitors[0]
+        self.scene = Scene(None, (W, H), monitors, sway_windows(tree), t, (fx + fw // 2, fy + fh // 2))
+        self.scene.images = [(g, Gdk.cairo_surface_create_from_pixbuf(pix, 1, None), pix.get_width() / g[2])
+                             for _, g, pix in shots]
+        self.cursor = Gdk.Cursor.new_from_name(disp, "crosshair")
+        self.idle_after = max(5, min(IDLE, int(t["screensaver_after"]) - 3))
+        self.idle = GLib.timeout_add_seconds(self.idle_after, self.on_idle)
+        Overlay.watch_logind(self)
+        # GDK monitors by geometry (their order is not sway's)
+        gmons = [disp.get_monitor(i) for i in range(disp.get_n_monitors())]
+        self.windows = []
+        for name, g, _ in shots:
+            mon = next((m for m in gmons if m.get_model() == name or (
+                m.get_geometry().x, m.get_geometry().y) == (g[0], g[1])), None)
+            win = Gtk.Window()
+            GtkLayerShell.init_for_window(win)
+            GtkLayerShell.set_namespace(win, "snip")
+            GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+            for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT,
+                         GtkLayerShell.Edge.RIGHT):
+                GtkLayerShell.set_anchor(win, edge, True)
+            GtkLayerShell.set_exclusive_zone(win, -1)
+            GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+            if mon is not None:
+                GtkLayerShell.set_monitor(win, mon)
+            win.set_app_paintable(True)
+            win.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK |
+                           Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+            win.connect("realize", lambda w: w.get_window().set_cursor(self.cursor))
+            win.connect("draw", self.on_draw, g)
+            win.connect("motion-notify-event", self.on_motion, g)
+            win.connect("button-press-event", self.on_press, g)
+            win.connect("button-release-event", self.on_release, g)
+            win.connect("key-press-event", self.on_key)
+            self.windows.append(win)
+
+    def show_all(self):
+        for w in self.windows:
+            w.show_all()
+
+    on_idle = Overlay.on_idle
+    active = Overlay.active
+
+    def redraw(self):
+        for w in self.windows:
+            w.queue_draw()
+
+    def on_draw(self, _, cr, g):
+        cr.translate(-g[0], -g[1])
+        self.scene.paint(cr)
+        return True
+
+    def on_motion(self, _, ev, g):
+        self.active()
+        self.scene.motion(g[0] + int(ev.x), g[1] + int(ev.y))
+        self.redraw()
+        return True
+
+    def on_press(self, _, ev, g):
+        if ev.type != Gdk.EventType.BUTTON_PRESS:
+            return True
+        self.active()
+        if ev.button == 3:
+            self.finish(None, 1)
+        elif ev.button == 1:
+            self.scene.button_down(g[0] + int(ev.x), g[1] + int(ev.y))
+            self.redraw()
+        return True
+
+    def on_release(self, _, ev, g):
+        if ev.button == 1 and self.scene.press:
+            self.finish(self.scene.button_up(g[0] + int(ev.x), g[1] + int(ev.y)), 0)
+        return True
+
+    on_key = Overlay.on_key
+
+    def finish(self, rect, result):
+        if self.done:
+            return
+        self.done = True
+        for w in self.windows:
+            w.hide()
+        Gdk.Display.get_default().flush()
+        if rect is not None:
+            # the monitor the region is mostly on, in its own pixels
+            x, y, w, h = rect
+            _, g, pix = min(self.shots, key=lambda sh: 0 if inside(sh[1], x + w / 2, y + h / 2) else
+                            abs(sh[1][0] + sh[1][2] / 2 - x - w / 2) + abs(sh[1][1] + sh[1][3] / 2 - y - h / 2))
+            f = pix.get_width() / g[2]
+            x0, y0 = max(x, g[0]), max(y, g[1])
+            x1, y1 = min(x + w, g[0] + g[2]), min(y + h, g[1] + g[3])
+            result = save(pix, (round((x0 - g[0]) * f), round((y0 - g[1]) * f),
+                                round((x1 - x0) * f), round((y1 - y0) * f)), self.out)
+        self.result = result
+        Gtk.main_quit()
+
+
+def load_shots(d):
+    """sway: [(output, logical geometry, pixbuf)] for the captures DIR/NAME.png of active outputs."""
+    try:
+        outs = json.loads(subprocess.run(["swaymsg", "-r", "-t", "get_outputs"], capture_output=True,
+                                         timeout=5).stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    shots = []
+    for o in outs:
+        name, r = o.get("name", ""), o.get("rect") or {}
+        path = os.path.join(d, name + ".png")
+        if not o.get("active") or not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", name) or not os.path.isfile(path):
+            continue
+        try:
+            pix = GdkPixbuf.Pixbuf.new_from_file(path)
+        except GLib.Error:
+            continue
+        shots.append((name, (r["x"], r["y"], r["width"], r["height"]), pix))
+    return shots
+
+
 def save(pix, rect, out):
     x, y, w, h = rect
     x0, y0 = max(0, x), max(0, y)
@@ -444,6 +656,19 @@ def main(argv):
     if len(argv) != 3:
         print(__doc__.strip(), file=sys.stderr)
         return 2
+    if WAYLAND:
+        if GtkLayerShell is None or not GtkLayerShell.is_supported():
+            print("snip: needs gtk-layer-shell on a compositor with layer-shell", file=sys.stderr)
+            return 2
+        shots = load_shots(argv[1])
+        if not shots:
+            print("snip: no monitor captures in %s" % argv[1], file=sys.stderr)
+            return 2
+        GLib.set_prgname("snip")
+        win = LayerOverlay(shots, argv[2], theme())
+        win.show_all()
+        Gtk.main()
+        return win.result
     if Gdk.Display.get_default() is None:
         print("snip: no X display", file=sys.stderr)
         return 2

@@ -18,7 +18,7 @@ command -v rofi >/dev/null || { notify -u critical "Display" "rofi not found"; e
 
 # Connected outputs (one probe); the internal panel is the first eDP/LVDS/DSI one (override with
 # INTERNAL=...). Without one (a desktop PC) there is no "PC screen": the arrange menu instead.
-mapfile -t CONNECTED < <(xrandr | awk '$2 == "connected" {print $1}')
+mapfile -t CONNECTED < <("$DISPLAYS" connected)
 if [[ -z "${INTERNAL:-}" ]]; then
     for o in "${CONNECTED[@]}"; do
         [[ "$o" =~ ^(eDP|LVDS|DSI) ]] && { INTERNAL=$o; break; }

@@ -168,7 +168,7 @@ detect() {
     for d in /sys/class/net/*/wireless; do [[ -e $d ]] && { l=${d%/wireless}; WIFI_IFS+=("${l##*/}"); }; done
 
     detect_dm
-    IN_X=0; [[ -n ${DISPLAY-} ]] && IN_X=1
+    IN_X=0; [[ -n ${DISPLAY-}${WAYLAND_DISPLAY-} ]] && IN_X=1
     detect_net
     detect_boot
     detect_other_os

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Copy stdin to the clipboard: wl-copy on Wayland, xclip on X11.
+# Usage: clip [MIME-TYPE]     e.g. `clip image/png < shot.png`; without one: text
+set -u
+if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v wl-copy >/dev/null; then
+    exec wl-copy ${1:+--type "$1"}
+fi
+exec xclip -selection clipboard ${1:+-t "$1"} -i

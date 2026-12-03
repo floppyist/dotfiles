@@ -4,15 +4,16 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor pointer backlight alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
+    [kms]="NVIDIA for Wayland"
     [backlight]="Backlight"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
-    [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start X on login"
+    [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start on login"
     [network]="NetworkManager" [kernel]="Custom kernel"
     [dualboot]="Dual boot"    [othersys]="Second system"  [fixes]="Hardware fixes"
 )
@@ -22,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [pointer]=1 [backlight]=1 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [pointer]=1 [backlight]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -254,6 +255,39 @@ run_swcursor() {
     as_root rm -f -- "$SWCURSOR_CONF" || return 1
     say "removed $SWCURSOR_CONF"
     note "Mouse pointer: log in again, the graphics card draws it again (no more flickering)."
+}
+
+# ── NVIDIA for Wayland (graphics) ─────────────────────────────────────────────────
+
+# sway runs on the proprietary driver only with its kernel mode setting, which the driver leaves
+# off (Arch's package switches it on, Void's does not). fbdev: the console on the driver's own
+# framebuffer (since 545; the 470 driver does not know it).
+KMS_CONF=$SYSROOT/etc/modprobe.d/dotfiles-nvidia-drm.conf
+
+kms_line() {
+    _KL="options nvidia_drm modeset=1"
+    [[ $NVIDIA_DRIVER != nvidia470 ]] && _KL+=" fbdev=1"
+}
+
+plan_kms() {
+    PLAN=()
+    nvidia_kms || return 1
+    kms_line
+    grep -qsxF "$_KL" "$KMS_CONF" && return 1
+    PLAN=("${KMS_CONF#"$SYSROOT"}: $_KL (sway needs it; after a restart)")
+}
+
+run_kms() {
+    local tmp
+    nvidia_kms || { say "not needed"; return 0; }
+    kms_line
+    grep -qsxF "$_KL" "$KMS_CONF" && { say "${KMS_CONF#"$SYSROOT"} is set up"; return 0; }
+    tmp=$(mktemp) || return 1
+    printf '%s\n' "# dotfiles install.sh: kernel mode setting for Wayland (sway)" "$_KL" > "$tmp"
+    as_root install -D -m644 "$tmp" "$KMS_CONF" || { rm -f "$tmp"; return 1; }
+    rm -f "$tmp"
+    say "wrote $KMS_CONF"
+    need_reboot
 }
 
 # ── Mouse settings (core) ─────────────────────────────────────────────────────────
@@ -537,6 +571,8 @@ run_mpris() {
 plan_theme() {
     PLAN=("generate ~/.config/dotfiles from dotfiles.conf, draw the cursor theme into ~/.icons/dotfiles")
     keyboard_detect && PLAN+=("keyboard layout $KB_LAYOUT (console keymap in $KB_FROM) into ~/.config/dotfiles.conf")
+    session_conf
+    [[ $_SC != "$SESSION_START" ]] && PLAN+=("session = $SESSION_START into ~/.config/dotfiles.conf (what tty1 starts)")
     return 0
 }
 
@@ -588,6 +624,11 @@ run_theme() {
         "$DOTFILES/scripts/dotfiles" set keyboard_layout "$KB_LAYOUT" &&
             say "keyboard layout $KB_LAYOUT (from the console keymap in $KB_FROM)"
     fi
+    session_conf
+    if [[ $_SC != "$SESSION_START" ]]; then
+        "$DOTFILES/scripts/dotfiles" set session "$SESSION_START" >/dev/null &&
+            say "session = $SESSION_START (logging in on tty1 starts it)"
+    fi
     detail "dotfiles apply"
     "$DOTFILES/scripts/dotfiles" apply --no-reload || return 1
     note "Settings: your own go into ~/.config/dotfiles.conf (dotfiles edit). The defaults with every key: $DOTFILES/dotfiles.conf."
@@ -635,34 +676,57 @@ nvim_headless() {
     return "${PIPESTATUS[0]}"
 }
 
-# ── Start X on login ──────────────────────────────────────────────────────────────
+# ── Start the desktop on login ────────────────────────────────────────────────────
 
 AUTOSTART_MARK="# dotfiles: start X on tty1"
+AUTOSTART_MARK2="# dotfiles: start the desktop on tty1"
 
 plan_autostart() {
-    grep -qsF "$AUTOSTART_MARK" "$HOME/.bash_profile" && return 1
-    PLAN=("~/.bash_profile: logging in on tty1 runs startx")
+    local f=$HOME/.bash_profile
+    if grep -qsF "$AUTOSTART_MARK2" "$f"; then return 1
+    elif grep -qsF "$AUTOSTART_MARK" "$f"; then
+        PLAN=("~/.bash_profile: the block that runs startx on tty1 runs start-session instead (X11 or Wayland)")
+    else
+        PLAN=("~/.bash_profile: logging in on tty1 runs start-session (X11 or Wayland: dotfiles.conf session)")
+    fi
     [[ -n $DM ]] && PLAN+=("!the display manager $DM is enabled: it does not read ~/.xinitrc")
     return 0
 }
 
+autostart_block() {
+    cat <<EOF
+$AUTOSTART_MARK2 (install.sh). exec: logging out ends the login, and no shell stays
+# logged in on tty1 if the session stops. start-session: X11 or Wayland, dotfiles.conf session.
+if [ -z "\${DISPLAY:-}\${WAYLAND_DISPLAY:-}" ] && [ "\$(tty)" = /dev/tty1 ] && [ -x ~/.local/bin/start-session ]; then
+    exec ~/.local/bin/start-session
+fi
+EOF
+}
+
 run_autostart() {
-    local f=$HOME/.bash_profile
-    if grep -qsF "$AUTOSTART_MARK" "$f"; then say "~/.bash_profile starts X already"; return 0; fi
+    local f=$HOME/.bash_profile tmp
+    if grep -qsF "$AUTOSTART_MARK2" "$f"; then say "~/.bash_profile starts the desktop already"; return 0; fi
+    if grep -qsF "$AUTOSTART_MARK" "$f"; then
+        # the block of earlier versions (startx only): from its mark to its `fi`, replaced in place
+        tmp=$(mktemp) || return 1
+        if ! awk -v mark="$AUTOSTART_MARK" -v block="$(autostart_block)" '
+                !skip && index($0, mark) == 1 { skip = 1; print block; next }
+                skip { if ($0 == "fi") skip = 0; next }
+                { print }' "$f" > "$tmp" || ! cat "$tmp" > "$f"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        rm -f "$tmp"
+        say "~/.bash_profile runs start-session on tty1 now (was startx)"
+        return 0
+    fi
     if [[ ! -e $f ]]; then
         # bash reads ~/.profile only when there is no ~/.bash_profile: keep it working
         printf '%s\n' "# ~/.bash_profile: login shells" \
             '[ -f ~/.profile ] && . ~/.profile' '[ -f ~/.bashrc ] && . ~/.bashrc' > "$f" || return 1
     fi
-    cat >> "$f" <<EOF || return 1
-
-$AUTOSTART_MARK (install.sh). exec: logging out of i3 ends the login, and no
-# shell stays logged in on tty1 if X stops.
-if [ -z "\${DISPLAY:-}" ] && [ "\$(tty)" = /dev/tty1 ] && command -v startx >/dev/null; then
-    exec startx
-fi
-EOF
-    say "~/.bash_profile starts X after logging in on tty1"
+    { echo; autostart_block; } >> "$f" || return 1
+    say "~/.bash_profile starts the desktop after logging in on tty1"
     [[ -n $DM ]] && warn "The display manager $DM is enabled: it starts its own session, not ~/.xinitrc."
     return 0
 }

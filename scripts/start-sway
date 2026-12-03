@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Start the Wayland session: sway with this desktop (the twin of ~/.xinitrc for X11).
+# Run from a console (tty), not from inside another graphical session. Logging in on tty1
+# starts it by itself when dotfiles.conf has `session = wayland` (start-session).
+#
+#   renderer   dotfiles.conf `renderer`; auto: Vulkan once a monitor has HDR on (`displays
+#              renderer`), else wlroots' choice
+#   NVIDIA     the proprietary driver needs nvidia-drm.modeset=1 and sway --unsupported-gpu
+set -u
+
+if [[ -n ${WAYLAND_DISPLAY-} || -n ${DISPLAY-} ]]; then
+    echo "start-sway: already inside a graphical session" >&2
+    exit 1
+fi
+command -v sway >/dev/null || { echo "start-sway: sway is not installed (./install.sh)" >&2; exit 1; }
+
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+
+# dotfiles.conf rendered for Wayland before sway reads its config (sway scales per monitor;
+# the layout file it includes is written by `displays` once sway runs)
+export DOTFILES_SESSION=wayland
+command -v dotfiles >/dev/null && dotfiles apply --no-reload >/dev/null 2>&1
+state=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles
+mkdir -p "$state"
+# the last session's monitor layout may not fit the monitors connected now: `displays watch`
+# restores the right one as soon as sway runs
+: > "$state/sway-outputs.conf"
+
+DF_CURSOR_SIZE=32 DF_RENDERER=auto
+# shellcheck source=/dev/null
+. "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+export XDG_SESSION_DESKTOP=sway
+# toolkits on Wayland (X11 as the fallback where they allow one)
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export SDL_VIDEODRIVER=wayland,x11
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export _JAVA_AWT_WM_NONREPARENTING=1
+# the cursor drawn by `dotfiles apply` (sway.conf sets it for sway; Xwayland programs read these)
+export XCURSOR_THEME=dotfiles
+export XCURSOR_SIZE=$DF_CURSOR_SIZE
+unset GDK_SCALE GDK_DPI_SCALE
+
+renderer=$DF_RENDERER
+if [[ $renderer == auto ]]; then
+    renderer=$(displays renderer 2>/dev/null)
+fi
+case $renderer in
+    gles2|vulkan) export WLR_RENDERER=$renderer ;;
+    *) unset WLR_RENDERER ;;
+esac
+
+args=()
+if [[ -d /sys/module/nvidia_drm ]]; then
+    args+=(--unsupported-gpu)
+    modeset=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null)
+    if [[ $modeset != Y ]]; then
+        echo "start-sway: the NVIDIA driver runs without nvidia-drm.modeset=1: sway cannot start." >&2
+        echo "            Add it to the kernel command line (./install.sh does) and reboot." >&2
+        exit 1
+    fi
+fi
+
+log=$state/sway.log
+[[ -f $log ]] && mv -f "$log" "$log.old"
+
+# The session bus: with systemd one runs per user already (PipeWire and the portals are on it);
+# else a private one for this session. session-start passes WAYLAND_DISPLAY on to it.
+if [[ -n ${XDG_RUNTIME_DIR-} && -S $XDG_RUNTIME_DIR/bus ]]; then
+    export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+    exec sway "${args[@]}" > "$log" 2>&1
+fi
+exec dbus-run-session sway "${args[@]}" > "$log" 2>&1

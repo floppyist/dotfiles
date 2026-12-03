@@ -539,7 +539,8 @@ extra_machine() {
     ex_row Bluetooth "${BT_ADAPTER:-none}"
     ex_row WiFi "${WIFI_IFS[*]:-none}"
     ex_row Network "$net"
-    ex_row Session "${DM:-startx}"
+    session_id; session_label "$_SI"
+    ex_row Session "${DM:-$_SL}"
     ex_row Packages "${#PKG_HAVE[@]} installed, ${UPDATES:-0} updates"
 }
 
@@ -617,7 +618,8 @@ det_module() {
             if (( NM_ON )); then l=NetworkManager; elif (( ${#NET_OLD[@]} )); then l=${NET_OLD[*]}; else l=none; fi
             d_kv Now "$l"
             d_kv WiFi "${WIFI_IFS[*]:-no WiFi}" ;;
-        autostart) d_blank; d_kv Now "${DM:+display manager }${DM:-startx by hand}" ;;
+        autostart) d_blank; d_kv Now "${DM:+display manager }${DM:-startx or start-sway by hand}" ;;
+        core)      session_id; session_label "$_SI"; d_blank; d_kv Session "$_SL" "${F[fg]}" ;;
         dualboot)
             d_blank
             d_kv "Boot loader" "$BOOTLOADER"
@@ -728,6 +730,67 @@ screen_nvidia() {
     LS_N=${#NVIDIA_DRIVERS[@]} LS_SEL=0 LS_ROWFN=row_nvidia LS_DETFN=det_nvidia LS_EXTRAFN=""
     for i in "${!NVIDIA_DRIVERS[@]}"; do [[ ${NVIDIA_DRIVERS[i]} == "$NVIDIA_DRIVER" ]] && LS_SEL=$i; done
     LS_KEYFN=key_nvidia LS_TL="NVIDIA driver" LS_TR="" LS_CRUMB=2
+    LS_HINTS=("$G_UPDN" move enter choose esc back)
+    list_screen
+    mods_scan
+}
+
+# ── Session: X11, Wayland or both (complete installation, modules) ─────────────────
+
+row_session() {
+    local t
+    session_label "${SESSION_IDS[$1]}"
+    t=$_SL
+    session_id
+    [[ ${SESSION_IDS[$1]} == "$_SI" ]] && t+="  $G_ON"
+    fit "$t" $(( $3 - 2 ))
+    if (( $2 )); then _ROW="${B[surface]}${F[accent]}$G_BAR ${F[fg]}$BOLD$_F$N"
+    else _ROW="  ${F[fg]}$_F$N"; fi
+}
+
+det_session() {
+    d_reset
+    case ${SESSION_IDS[$1]} in
+        x11)
+            d_text "${F[fg]}" "The X11 desktop: i3, Polybar, picom, xss-lock and the i3lock-color lock screen. \
+Runs on every graphics card and driver, but has no HDR and one scale for all monitors (the others are \
+scaled by the GPU)." ;;
+        wayland)
+            d_text "${F[fg]}" "The Wayland desktop: sway, Waybar, swayidle and its own lock screen, in the same \
+look and with the same keys. HDR per monitor (display menu, with the Vulkan renderer; sway 1.12), every \
+monitor sharp at its own scale. Programs without Wayland support run through Xwayland." ;;
+        both:*)
+            d_text "${F[fg]}" "Both desktops, sharing every setting of dotfiles.conf. Logging in on tty1 starts \
+the one in this row; the other starts with startx or start-sway from a console, and dotfiles.conf \
+session switches which one is the default." ;;
+    esac
+    d_blank
+    if (( GPU_NVIDIA )) && [[ ${SESSION_IDS[$1]} != x11 ]]; then
+        if [[ ${NVIDIA_DRIVER:-nouveau} == nouveau ]]; then
+            d_text "${F[warn]}" "NVIDIA with nouveau: sway runs, but slowly and without HDR on most cards."
+        else
+            d_text "${F[subtle]}" "NVIDIA: the installer switches the driver's kernel mode setting on (sway needs it)."
+        fi
+        d_blank
+    fi
+    d_kv Found "${GPU_LIST:-no GPU found}"
+}
+
+key_session() {
+    case $1 in
+        enter|right|l) session_set "${SESSION_IDS[LS_SEL]}"; LS_OUT=next; return 2 ;;
+        esc|left|h|q)  LS_OUT=back; return 2 ;;
+        ctrl-c)        LS_OUT=quit; return 2 ;;
+    esac
+    return 1
+}
+
+screen_session() {
+    local i
+    session_id
+    LS_N=${#SESSION_IDS[@]} LS_SEL=0 LS_ROWFN=row_session LS_DETFN=det_session LS_EXTRAFN=""
+    for i in "${!SESSION_IDS[@]}"; do [[ ${SESSION_IDS[i]} == "$_SI" ]] && LS_SEL=$i; done
+    LS_KEYFN=key_session LS_TL="Session" LS_TR="" LS_CRUMB=2
     LS_HINTS=("$G_UPDN" move enter choose esc back)
     list_screen
     mods_scan
@@ -1417,13 +1480,16 @@ build_done() {
     if (( REBOOT )); then
         PLAN+=("Restart the computer: new services, groups and the login shell take effect then.")
     elif [[ $FLOW == links ]]; then
-        PLAN+=("Reload i3 and Polybar with Alt+Shift+r; programs that are open pick the theme up on their next start.")
+        PLAN+=("Reload i3 (or sway) and the bar with Alt+Shift+r; programs that are open pick the theme up on their next start.")
     elif (( IN_X && ! n && ! ABORT )); then
-        PLAN+=("Log out of this session and start X again: .xinitrc sets up the new one.")
+        PLAN+=("Log out of this session and start it again: it sets itself up anew.")
     fi
     if [[ $FLOW != links ]] && (( ! n && ! ABORT )); then
-        if (( SEL[autostart] )); then PLAN+=("Log in on tty1: X starts by itself.")
-        elif [[ -z $DM ]]; then PLAN+=("Start the desktop with startx after logging in."); fi
+        local how=startx other=start-sway
+        [[ $SESSION_START == wayland ]] && how=start-sway other=startx
+        if (( SEL[autostart] )); then PLAN+=("Log in on tty1: the desktop starts by itself ($how).")
+        elif [[ -z $DM ]]; then PLAN+=("Start the desktop with $how after logging in."); fi
+        [[ $SESSION == both ]] && PLAN+=("The other session: $other from a console; dotfiles set session x11|wayland changes the default.")
     fi
     PLAN+=("${NOTES[@]}")
     for l in "${WARNINGS[@]}"; do PLAN+=("!$l"); done
@@ -1453,7 +1519,7 @@ screen_done() {
     else title="$G_OK Done"; DOC_TITLE_C=${F[ok]}; fi
     # X can be started right here, from the console the installer runs on (not over ssh). Not
     # while a restart is due: a service enabled just now (elogind) has no session for this login.
-    if [[ $FLOW != links ]] && (( ! IN_X && ! DONE_PROBLEMS && ! ABORT && ! REBOOT )) && command -v startx >/dev/null &&
+    if [[ $FLOW != links ]] && (( ! IN_X && ! DONE_PROBLEMS && ! ABORT && ! REBOOT )) && { command -v startx || command -v sway; } >/dev/null &&
        [[ $(tty 2>/dev/null) == /dev/tty[0-9]* ]]; then
         btns+=("Start the desktop"); acts+=(startx)
     fi
@@ -1494,9 +1560,20 @@ flow_install() {
     PLAN_TITLE="What happens" PLAN_ACTION=Install
     while :; do
         if [[ $FLOW == modules ]]; then
-            KV_ASKED="" FX_ASKED="" DB_ASKED=""
+            KV_ASKED="" FX_ASKED="" DB_ASKED="" SE_ASKED=""
             screen_modules
             case $LS_OUT in back) return 0 ;; quit) exit 0 ;; esac
+        fi
+        if [[ -z ${SE_ASKED-} ]]; then
+            screen_session
+            case $LS_OUT in
+                back) [[ $FLOW == modules ]] && continue; return 0 ;;
+                quit) exit 0 ;;
+            esac
+            SE_ASKED=1
+        fi
+        if [[ $FLOW == modules ]]; then
+            :
         elif (( GPU_NVIDIA && SEL[graphics] && ${#NVIDIA_DRIVERS[@]} > 1 )) && [[ -z ${NV_ASKED-} ]]; then
             screen_nvidia
             case $LS_OUT in back) return 0 ;; quit) exit 0 ;; esac
@@ -1530,7 +1607,7 @@ flow_install() {
         rc=$?
         (( rc == 0 )) && break
         (( rc == 2 )) && exit 0
-        [[ $FLOW == complete ]] && { NV_ASKED="" FX_ASKED="" DB_ASKED="" KV_ASKED=""; return 0; }
+        [[ $FLOW == complete ]] && { NV_ASKED="" FX_ASKED="" DB_ASKED="" KV_ASKED="" SE_ASKED=""; return 0; }
     done
     run_install
 }

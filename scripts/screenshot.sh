@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Screenshot (Print) or selected region (Shift+Print).
 # Saved as <screenshot_dir>/screenshot_NNN.png (dotfiles.conf; auto = the pictures folder) and
-# copied to the clipboard.
+# copied to the clipboard. X11: scrot + xclip; sway: grim (one capture per monitor, each in its
+# own resolution) + wl-copy. The full screenshot on sway is every monitor in one picture (grim
+# scales the lower-density ones up to the highest scale).
 # Usage: screenshot.sh [--select]
 set -u
 
@@ -45,15 +47,39 @@ done
 FILENAME=$(printf '%s%03d.png' "$PREFIX" $(( max + 1 )))
 FILE_PATH="$TARGET_DIR/$FILENAME"
 
+wayland=0
+[[ -n ${WAYLAND_DISPLAY-} ]] && wayland=1
+
+# The frozen picture for snip: X11 one file, sway a directory with NAME.png per monitor
+capture_all() {
+    if (( wayland )); then
+        local name
+        for name in $(swaymsg -r -t get_outputs | python3 -c '
+import json, re, sys
+for o in json.load(sys.stdin):
+    if o.get("active") and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", o.get("name", "")):
+        print(o["name"])'); do
+            grim -o "$name" "$tmp/shots/$name.png" || return 1
+        done
+    else
+        scrot -z "$tmp/full.png"
+    fi
+}
+tool=scrot
+(( wayland )) && tool=grim
+
 if (( select )); then
+    (( wayland )) && mkdir -p "$tmp/shots"
     # Freeze: capture the whole screen first, then choose the region on that picture (snip
     # shows it dimmed, with a hint bar; drag = region, click = window, Esc = cancel).
     # timeout: never leave the pointer and keyboard grabbed if snip hangs.
-    if ! scrot -z "$tmp/full.png"; then
-        notify -u critical "Screenshot failed" "scrot could not capture the screen"
+    if ! capture_all; then
+        notify -u critical "Screenshot failed" "$tool could not capture the screen"
         exit 1
     fi
-    timeout 300 "$(dirname "$(readlink -f "$0")")/snip" "$tmp/full.png" "$FILE_PATH" 2>"$tmp/err"
+    src=$tmp/full.png
+    (( wayland )) && src=$tmp/shots
+    timeout 300 "$(dirname "$(readlink -f "$0")")/snip" "$src" "$FILE_PATH" 2>"$tmp/err"
     rc=$?
     exec 9>&-      # release the lock (xclip below stays in the background and would keep it)
     case $rc in
@@ -64,13 +90,19 @@ if (( select )); then
            notify -u critical "Screenshot failed" "${err:-region selection did not start}"
            exit 1 ;;
     esac
-elif ! scrot -z "$FILE_PATH"; then
+elif (( wayland )) && ! grim "$FILE_PATH"; then
+    notify -u critical "Screenshot failed" "grim could not capture the screen"
+    exit 1
+elif (( ! wayland )) && ! scrot -z "$FILE_PATH"; then
     notify -u critical "Screenshot failed" "scrot could not capture the screen"
     exit 1
 fi
 
 clip=""
-if command -v xclip >/dev/null && xclip -selection clipboard -t image/png -i "$FILE_PATH" 2>/dev/null; then
+if (( wayland )); then
+    # wl-copy forks and serves the clipboard in the background
+    command -v wl-copy >/dev/null && wl-copy --type image/png < "$FILE_PATH" 2>/dev/null && clip="  ·  copied"
+elif command -v xclip >/dev/null && xclip -selection clipboard -t image/png -i "$FILE_PATH" 2>/dev/null; then
     clip="  ·  copied"
 fi
 

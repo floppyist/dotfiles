@@ -8,16 +8,20 @@ declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
 M_TITLE[core]="Desktop"
 M_REQ[core]=1
-M_DESC[core]="The desktop itself: i3, Polybar, Rofi, Dunst, picom, Alacritty, the lock screen and the \
-screensaver, the shell (bash, fzf, tmux), the GTK theme, the mouse cursor and the JetBrainsMono Nerd \
-Font. Links every file of this repository into place and generates the theme from dotfiles.conf \
-(mouse and touchpad settings are in there too). What the distribution does not have in a recent \
-enough version (the lock screen, fzf, ...) comes from its project, version and checksum pinned."
-M_PKGS[core]="xorg-minimal xinit xauth xrdb xsetroot xset xrandr setxkbmap xinput
- i3 picom polybar rofi dunst libnotify alacritty feh xclip xbanish scrot
- xss-lock i3lock-color libXScrnSaver dbus elogind polkit polkit-gnome
+M_DESC[core]="The desktop itself: on X11 i3, Polybar and picom, on Wayland sway and Waybar (the same \
+look and keys; HDR), with Rofi, Dunst, Alacritty, the lock screen and the screensaver, the shell (bash, \
+fzf, tmux), the GTK theme, the mouse cursor and the JetBrainsMono Nerd Font. Which session (or both) is \
+chosen in the next screen. Links every file of this repository into place and generates the theme from \
+dotfiles.conf (mouse and touchpad settings are in there too). What the distribution does not have in a \
+recent enough version (the lock screen, fzf, ...) comes from its project, version and checksum pinned."
+M_PKGS[core]="rofi dunst libnotify alacritty dbus elogind polkit polkit-gnome
  python3 python3-gobject python3-cairo python3-numpy gtk+3 adwaita-icon-theme
  fontconfig dejavu-fonts-ttf desktop-file-utils git curl xz fzf tmux ncurses bash"
+# the packages of each session (SESSION: x11, wayland or both)
+M_PKGS_X11="xorg-minimal xinit xauth xrdb xsetroot xset xrandr setxkbmap xinput
+ i3 picom polybar feh xclip xbanish scrot xss-lock i3lock-color libXScrnSaver"
+M_PKGS_WAYLAND="sway swaybg swayidle swaylock Waybar grim wl-clipboard wl-mirror
+ xorg-server-xwayland xdg-desktop-portal-wlr gtk-layer-shell gtk-session-lock"
 M_STEPS[core]="upstream font services pointer shell links theme"
 
 M_TITLE[system]="System update"
@@ -32,7 +36,7 @@ video decoding. mesa-dri covers Intel, AMD, nouveau and virtual machines; only t
 drivers depend on the vendor. AMD also gets its Xorg driver (xf86-video-amdgpu, xf86-video-ati for old \
 cards): with its TearFree a window has the same size on monitors of different sharpness, without \
 tearing."
-M_STEPS[graphics]="swcursor"
+M_STEPS[graphics]="swcursor kms"
 
 M_TITLE[audio]="Audio"
 M_DESC[audio]="PipeWire with WirePlumber and its PulseAudio server (started with the session \
@@ -119,9 +123,10 @@ Takes 10 to 40 minutes and needs about 8 GB; not part of the complete installati
 M_PKGS[kernel]="base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut"
 M_STEPS[kernel]="kernel"
 
-M_TITLE[autostart]="Start X on login"
-M_DESC[autostart]="Logging in on tty1 starts the desktop (startx from ~/.bash_profile), logging out \
-of i3 ends the login again. Not for a display manager: it does not read ~/.xinitrc."
+M_TITLE[autostart]="Start the desktop on login"
+M_DESC[autostart]="Logging in on tty1 starts the desktop (start-session from ~/.bash_profile: X11 or \
+Wayland, as dotfiles.conf session says), logging out ends the login again. Not for a display manager: \
+it does not read ~/.xinitrc."
 M_STEPS[autostart]="autostart"
 
 # ── Hardware fixes ────────────────────────────────────────────────────────────────
@@ -183,6 +188,10 @@ mod_pkgs() {
     # shellcheck disable=SC2206
     local -; set -f
     MP=(${M_PKGS[$1]-})
+    if [[ $1 == core ]]; then
+        [[ $SESSION != wayland ]] && MP+=($M_PKGS_X11)
+        [[ $SESSION != x11 ]] && MP+=($M_PKGS_WAYLAND)
+    fi
     # tools Void has in its base system (procps, util-linux, ...)
     [[ $1 == core && -n $DISTRO && $DISTRO != void ]] && MP+=(base-tools)
 }
@@ -196,8 +205,68 @@ nvidia_label() {
     esac
 }
 
+# ── Session ───────────────────────────────────────────────────────────────────────
+# SESSION: what is installed (x11, wayland, both); SESSION_START: what logging in on tty1 starts
+# (dotfiles.conf `session`). --session x11|wayland|both[:x11|:wayland] sets them.
+
+SESSION_IDS=(x11 wayland both:x11 both:wayland)
+
+# The session dotfiles.conf starts now (the user's file wins)
+session_conf() {
+    local v
+    _SC=x11
+    for v in "$DOTFILES/dotfiles.conf" "$CONFIG/dotfiles.conf"; do
+        v=$(sed -n 's/^[[:space:]]*session[[:space:]]*=[[:space:]]*\([a-z0-9]*\).*/\1/p' "$v" 2>/dev/null | tail -1)
+        [[ $v == @(x11|wayland) ]] && _SC=$v
+    done
+}
+
+# Default: what is installed already, else what dotfiles.conf says
+session_default() {
+    local x=0 w=0
+    [[ -n ${SESSION-} ]] && return 0
+    session_conf
+    command -v i3 >/dev/null && x=1
+    command -v sway >/dev/null && w=1
+    if (( x && w )); then SESSION=both
+    elif (( w )); then SESSION=wayland
+    elif (( x )); then SESSION=x11
+    else SESSION=$_SC; fi
+    SESSION_START=$_SC
+    [[ $SESSION == both ]] || SESSION_START=$SESSION
+}
+
+# "x11", "wayland", "both:x11", "both:wayland" -> SESSION, SESSION_START
+session_set() {
+    case $1 in
+        x11|wayland) SESSION=$1 SESSION_START=$1 ;;
+        both)        session_conf; SESSION=both SESSION_START=$_SC ;;
+        both:x11|both:wayland) SESSION=both SESSION_START=${1#both:} ;;
+        *) return 1 ;;
+    esac
+}
+
+session_id() {
+    if [[ $SESSION == both ]]; then _SI=both:$SESSION_START; else _SI=$SESSION; fi
+}
+
+session_label() {
+    case $1 in
+        x11)          _SL="X11: i3, Polybar, picom" ;;
+        wayland)      _SL="Wayland: sway, Waybar (HDR)" ;;
+        both:x11)     _SL="Both, X11 starts on login" ;;
+        both:wayland) _SL="Both, Wayland starts on login" ;;
+    esac
+}
+
+# The proprietary NVIDIA driver with Wayland: sway needs its kernel mode setting
+nvidia_kms() {
+    (( GPU_NVIDIA )) && [[ $SESSION != x11 && ${NVIDIA_DRIVER:-nouveau} != nouveau ]]
+}
+
 # Defaults: everything, except what this machine has no use for
 mods_default() {
+    session_default
     local m keep=()
     # the custom kernel builds and boots with Void's tools (dracut, xbps paths)
     if [[ $DISTRO != void ]]; then

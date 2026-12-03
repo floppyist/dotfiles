@@ -4,7 +4,8 @@
 </div>
 
 A complete i3wm desktop (X11) for **Void Linux, Arch, Debian, Ubuntu, Fedora and Alpine**: Polybar, Rofi, Dunst,
-Alacritty, tmux, Neovim and a handful of scripts, all in one design. Gruvbox colors on a dark teal-black, one red
+Alacritty, tmux, Neovim and a handful of scripts, all in one design. The same desktop also runs on **Wayland**
+(sway and Waybar, for HDR and a sharp scale per monitor; see [Wayland](#wayland)). Gruvbox colors on a dark teal-black, one red
 accent, sharp corners and JetBrainsMono Nerd Font everywhere. All of it comes from one settings file,
 [`dotfiles.conf`](dotfiles.conf); hardware (sensors, backlight, batteries, WiFi, Bluetooth, monitors, mice and
 touchpads) is detected, and every guess can be overridden there.
@@ -33,7 +34,7 @@ touchpads) is detected, and every guess can be overridden there.
 | [Components](#components) | [Shell](#shell) | [Installation](#installation) |
 | [Settings](#settings) | [Polybar](#polybar) | [Security notes](#security-notes) |
 | [Idle and lock](#idle-and-lock) | [WiFi and VPN](#wifi-and-vpn) | [Troubleshooting](#troubleshooting) |
-| | [Monitors and scale](#monitors-and-scale) | |
+| | [Monitors and scale](#monitors-and-scale) | [Wayland](#wayland) |
 
 ## Design
 
@@ -60,15 +61,15 @@ touchpads) is detected, and every guess can be overridden there.
 | --- | --- |
 | **Settings** | one file, [`dotfiles.conf`](dotfiles.conf), your own values in `~/.config/dotfiles.conf`: accent, palette, scale, fonts, sizes, gaps, bar capsules, sensors, mouse and touchpad, idle times, keyboard layout, terminal, wallpaper (see [Settings](#settings)) |
 | **Monitors** | `displays`: resolution, refresh rate, scale, position, alignment, rotation, primary monitor in Rofi; a window has the same physical size on every monitor (with a TearFree driver); layouts are remembered per set of monitors and come back on hotplug (see [Monitors and scale](#monitors-and-scale)) |
-| **Window manager** | `i3wm` with `picom` |
+| **Window manager** | `i3wm` with `picom`; on Wayland `sway` (see [Wayland](#wayland)) |
 | **Terminal and shell** | `Alacritty`; `bash` with a two-line prompt in the Polybar style and vi mode with vim text objects; `fzf` in the Rofi style (see [Shell](#shell)) |
 | **Editor** | `Neovim` (LazyVim, gruvbox; sharp frames, Rofi-style Telescope, mode blocks in the statusline) |
 | **Multiplexer** | `tmux` (prefix `Ctrl+a`; status line like Polybar) |
-| **Status bar** | `Polybar`: grouped capsules, menus for WiFi, VPN and Bluetooth, event-driven updates, hides the least important capsules when it gets too full (see [Polybar](#polybar)) |
+| **Status bar** | `Polybar` (on Wayland `Waybar`, the same capsules): grouped capsules, menus for WiFi, VPN and Bluetooth, event-driven updates, hides the least important capsules when it gets too full (see [Polybar](#polybar)) |
 | **Notifications** | `Dunst`: a colored header per app, volume/brightness bar, new mail from `neomutt` |
 | **Launcher and menus** | `Rofi`, fzf-style; one shared menu helper for all system menus |
 | **Network** | WiFi menu and the `vpn` tool for NetworkManager: WireGuard, OpenVPN, Cisco, FRITZ!Box (see [WiFi and VPN](#wifi-and-vpn)) |
-| **Lock and idle** | `xss-lock`, the `nerdsaver` screensaver and `i3lock-color` (clock, input line instead of a ring, status texts) |
+| **Lock and idle** | `xss-lock`, the `nerdsaver` screensaver and `i3lock-color` (clock, input line instead of a ring, status texts); on Wayland `swayidle` and `dotfiles-lock`, the same lock screen |
 | **Browser** | `Firefox` (`userChrome.css`/`userContent.css` in the desktop colors; no buttons, a running download is an accent line under the URL bar) |
 | **GTK apps** | Adwaita dark with the palette on top (file dialogs, tray menus, polkit prompts) |
 | **Mouse cursor** | its own theme, drawn in the palette by `dotfiles apply` (`scripts/dotfiles-cursors`): sharp shapes, the busy indicator in the accent; `light`, `dark` or `accent` |
@@ -277,6 +278,42 @@ pointer crosses the edge where the screens really meet. A change that could leav
 of monitors without a saved layout is extended side by side, the laptop panel first. On the shell:
 `displays restore`, `displays save`, `displays scale` (the desktop scale and how each monitor is scaled).
 
+## Wayland
+
+The desktop has a second session: **sway** instead of i3, **Waybar** instead of Polybar, the same look, keys,
+menus, scripts and `dotfiles.conf`. What it adds over X11:
+
+- **HDR** per monitor: <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>p</kbd> → the monitor → HDR (only shown when the
+  monitor reports HDR in its EDID). It needs sway 1.12 and its Vulkan renderer: with `renderer = auto` sway starts
+  with Vulkan as soon as a saved layout has HDR on, so the first switch takes effect at the next login.
+- **Every monitor sharp at its own scale** (sway scales per monitor; no GPU scaling, no TearFree needed). `scale =
+  auto` gives each monitor its own `dpi / auto_dpi` (in 1/120 steps, the precision of Wayland's fractional scale),
+  so a window has the same physical size everywhere; a number gives all of them that scale.
+
+**Choosing:** the installer asks (X11, Wayland or both). `session = x11|wayland` in `dotfiles.conf` is what
+logging in on tty1 starts (`start-session`); with both installed the other one starts by hand from a console:
+`startx` or `start-sway`. `dotfiles set session wayland` switches the default.
+
+What is different on Wayland:
+
+| | X11 | Wayland |
+| --- | --- | --- |
+| Lock screen | `i3lock-color` via `xss-lock` | `dotfiles-lock` (GTK, `ext-session-lock`, the same look; checks the password with PAM) via `swayidle`; `swaylock` where gtk-session-lock is not packaged (Fedora, Alpine) |
+| Dimming of windows without focus | `picom` | `sway-dim` (sway's opacity) |
+| Mirroring monitors | `xrandr` | `wl-mirror` in a fullscreen window on the mirroring monitor |
+| Screenshots | `scrot` | `grim`, the same region overlay (`snip`) |
+| Clipboard | `xclip` | `wl-clipboard` (both through `clip`) |
+| Mouse and touchpad | `xinput` | sway's `input` from the same `dotfiles.conf` keys |
+| Programs without Wayland support | | run through Xwayland |
+
+**NVIDIA:** sway runs on the proprietary driver (Void) with its kernel mode setting: the installer writes
+`options nvidia_drm modeset=1` into `/etc/modprobe.d/` when you choose Wayland with it, `start-sway` passes
+`--unsupported-gpu`. nouveau runs sway, but slowly and without HDR on most cards.
+
+**Versions:** sway 1.12 (HDR) is in Arch and Void; Debian 13 has 1.10, Ubuntu 26.04, Fedora 43 and Alpine 3.23
+have 1.11: everything but HDR works there. Waybar 0.12 or newer. sway writes its log to
+`~/.local/state/dotfiles/sway.log`.
+
 ## Idle and lock
 
 | When | What happens |
@@ -286,7 +323,7 @@ of monitors without a saved layout is extended side by side, the laptop panel fi
 | (change) | `screensaver_after`, `lock_after`, `display_off_after` in `dotfiles.conf` |
 | Suspend, lid close, `loginctl lock-session` | Screen locks **before** the system sleeps |
 
-`xss-lock` owns the locking (see `config/i3/config`). While a window is fullscreen, or a program from `inhibit_procs`
+`xss-lock` owns the locking (see `config/i3/config`; on Wayland `swayidle`, started by `scripts/idle-setup`). While a window is fullscreen, or a program from `inhibit_procs`
 in `config/nerdsaver/config` runs (opencode, pi), neither the screensaver nor the lock starts.
 If sound is playing when the screensaver starts, it shows the `music` visualizer (needs `python3-numpy`; it captures the
 speaker output with `parec`/`pw-record`) instead of rotating through all savers.
@@ -308,9 +345,9 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 
 | Module | Packages | It also |
 | --- | --- | --- |
-| **Desktop** (always) | `xorg-minimal xinit xauth xrdb xsetroot xset xrandr setxkbmap xinput i3 picom polybar rofi dunst libnotify alacritty feh xclip xbanish scrot xss-lock i3lock-color libXScrnSaver dbus elogind polkit polkit-gnome python3 python3-gobject python3-cairo python3-numpy gtk+3 adwaita-icon-theme fontconfig dejavu-fonts-ttf desktop-file-utils git curl xz fzf tmux ncurses bash` (elsewhere also `procps`, `util-linux`, `iproute2`, ...; Debian and Fedora get `mate-polkit`, they have no `polkit-gnome`) | downloads JetBrainsMono Nerd Font, enables `dbus` and `elogind` (Alpine also `udev`), removes the Xorg mouse config of an earlier version (mouse and touchpad settings are set per user now), writes your console keymap into `~/.config/dotfiles.conf` as `keyboard_layout` when X has none, links the files, generates the theme |
+| **Desktop** (always) | X11: `xorg-minimal xinit xauth xrdb xsetroot xset xrandr setxkbmap xinput i3 picom polybar feh xclip xbanish scrot xss-lock i3lock-color libXScrnSaver`; Wayland: `sway swaybg swayidle swaylock Waybar grim wl-clipboard wl-mirror xorg-server-xwayland xdg-desktop-portal-wlr gtk-layer-shell gtk-session-lock`; both: `rofi dunst libnotify alacritty dbus elogind polkit polkit-gnome python3 python3-gobject python3-cairo python3-numpy gtk+3 adwaita-icon-theme fontconfig dejavu-fonts-ttf desktop-file-utils git curl xz fzf tmux ncurses bash` (elsewhere also `procps`, `util-linux`, `iproute2`, ...; Debian and Fedora get `mate-polkit`, they have no `polkit-gnome`) | downloads JetBrainsMono Nerd Font, enables `dbus` and `elogind` (Alpine also `udev`), removes the Xorg mouse config of an earlier version (mouse and touchpad settings are set per user now), writes your console keymap into `~/.config/dotfiles.conf` as `keyboard_layout` when X has none, and `session`, links the files, generates the theme |
 | **System update** | | updates the package manager and the whole system first |
-| **Graphics drivers** | `mesa-dri`, plus for Intel `vulkan-loader mesa-vulkan-intel intel-video-accel`, for AMD `vulkan-loader mesa-vulkan-radeon mesa-vaapi xf86-video-amdgpu` (`xf86-video-ati` instead on the kernel driver radeon), for NVIDIA `mesa-vulkan-nouveau` or a proprietary driver (`nvidia`, `nvidia580`, `nvidia470`, with `void-repo-nonfree linux-headers`) | finds the GPUs itself (AMD's Xorg driver: TearFree, see [Monitors and scale](#monitors-and-scale)); removes the software pointer an earlier version installed |
+| **Graphics drivers** | `mesa-dri`, plus for Intel `vulkan-loader mesa-vulkan-intel intel-video-accel`, for AMD `vulkan-loader mesa-vulkan-radeon mesa-vaapi xf86-video-amdgpu` (`xf86-video-ati` instead on the kernel driver radeon), for NVIDIA `mesa-vulkan-nouveau` or a proprietary driver (`nvidia`, `nvidia580`, `nvidia470`, with `void-repo-nonfree linux-headers`) | finds the GPUs itself (AMD's Xorg driver: TearFree, see [Monitors and scale](#monitors-and-scale)); removes the software pointer an earlier version installed; proprietary NVIDIA with Wayland: `nvidia_drm modeset=1` |
 | **Audio** | `pipewire wireplumber alsa-pipewire pulseaudio-utils pulsemixer` | routes ALSA programs through PipeWire (Void; elsewhere its package does) |
 | **Network** | `NetworkManager libnm NetworkManager-openvpn NetworkManager-vpnc network-manager-applet` | Void: replaces dhcpcd and wpa_supplicant, takes their WiFi networks along. Elsewhere: enabled when no other service manages the network, else a note how to switch |
 | **Bluetooth** | `bluez libspa-bluetooth` | enables the Bluetooth service |
@@ -323,9 +360,9 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Dual boot** (experimental; on when another system is found) | with GRUB: `os-prober ntfs-3g`; for a second Linux also `gnupg`, for Windows `dosfstools wimlib` | sets `GRUB_DISABLE_OS_PROBER=false`, makes the boot menu again and checks that Windows or another Linux is in it; notes on Fast Startup, the clock and the boot order, see [Dual boot](#dual-boot) |
 | **Hardware fixes** (on when this machine needs one) | none | kernel parameters for special hardware, chosen in a screen of their own, see [Hardware fixes](#hardware-fixes) |
 | **Custom kernel** (experimental; off by default; Void only) | `base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut` | builds and installs a kernel for this machine, see [Custom kernel](#custom-kernel) |
-| **Start X on login** | | `startx` after logging in on tty1 |
+| **Start the desktop on login** | | `start-session` after logging in on tty1: `startx` or `start-sway`, as `session` says |
 
-Minimum versions: i3 4.22, polybar 3.6, picom 12 (uses the `rules` syntax), rofi 1.7, dunst 1.9, scrot 1.7,
+Minimum versions: i3 4.22, sway 1.10 (HDR: 1.12), waybar 0.12, polybar 3.6, picom 12 (uses the `rules` syntax), rofi 1.7, dunst 1.9, scrot 1.7,
 bash 5.1 (text objects; 5.3 for the duration capsule and the prompt without subshells), tmux 3.2,
 alacritty 0.14 (`[general] import`), fzf 0.66 (`--gutter`), NetworkManager 1.20.
 
@@ -362,7 +399,8 @@ Any directory works; everything is linked from where the repository is.
 
 A full-screen installer in the colors of the desktop (it needs nothing but bash, also on the Linux console):
 
-- **Complete installation** sets up everything for this machine. Modules it has no use for are left out (Bluetooth
+- **Complete installation** sets up everything for this machine; it asks for the session first (X11, Wayland or
+  both). Modules it has no use for are left out (Bluetooth
   without an adapter, the backlight without one, starting X when a display manager is enabled).
 - **Choose modules** lists the modules with what each one installs and changes; <kbd>Space</kbd> picks them.
 - **Update links** only links new and moved files and generates the theme again, without packages or root: for
@@ -394,7 +432,8 @@ The complete installation, in this order:
    `~/.config/dotfiles.conf` when X has no layout of its own.
 7. Installs the Neovim plugins at the versions of `lazy-lock.json`; language servers and Treesitter parsers follow
    on the first start.
-8. Makes `~/.bash_profile` start X after logging in on tty1 (`exec startx`: logging out of i3 ends the login).
+8. Makes `~/.bash_profile` start the desktop after logging in on tty1 (`exec start-session`: logging out ends the
+   login; the block of earlier versions that ran `startx` is replaced).
 9. Last, NetworkManager: on Void it replaces dhcpcd and wpa_supplicant. Elsewhere it is enabled only when nothing
    else manages the network (systemd-networkd, iwd, ifupdown, ...); otherwise a note says how to switch.
 
@@ -411,7 +450,7 @@ Without the menus:
 
 | Command | What it does |
 | --- | --- |
-| `./install.sh all` | the complete installation (`--skip network,neovim` leaves modules out, `--nvidia nvidia` picks the driver) |
+| `./install.sh all` | the complete installation (`--skip network,neovim` leaves modules out, `--nvidia nvidia` picks the driver, `--session wayland` the session: `x11`, `wayland`, `both`, `both:wayland`) |
 | `./install.sh modules audio,bluetooth` | these modules (and the desktop) |
 | `./install.sh modules kernel --kernel-version 6.18.60` | the custom kernel (Void only, not part of `all`); without the version: the newest of the running series |
 | `./install.sh modules dualboot --other-os arch [--disk /dev/sda]` | sets up a second system (`arch debian ubuntu fedora alpine windows`; Windows needs `--windows-iso FILE`), see [Dual boot](#dual-boot) |

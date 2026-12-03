@@ -1,41 +1,52 @@
 #!/usr/bin/env bash
-# Event-driven status for polybar modules (tail = true).
+# Event-driven status for bar modules: polybar (tail = true) and waybar (custom, return-type json).
 #
-# Usage: polybar-watch [--slot NAME] [--push NAME] SECONDS STATUS-CMD [ARGS...] -- EVENT-CMD [ARGS...]
+# Usage: polybar-watch [--slot NAME] [--push NAME] [--prefix TEXT] SECONDS STATUS-CMD [ARGS...] -- [EVENT-CMD [ARGS...]]
 #
 # Prints the output of STATUS-CMD at start, when EVENT-CMD (e.g. `nmcli monitor`, `udevadm
 # monitor`) prints a line, and at least every SECONDS as a fallback. The first line of a burst
 # shows at once; while the burst goes on at most every 0.1 s, and once more after it. Nothing
-# runs while nothing happens, and unchanged output is not printed again, so polybar does not
+# runs while nothing happens, and unchanged output is not printed again, so the bar does not
 # redraw. Example:
 #   exec = polybar-watch 30 polybar-wlan.sh --status -- nmcli monitor
 #
-# --slot NAME: also write every new output to $XDG_RUNTIME_DIR/polybar-fit/<polybar pid>/NAME,
-# where polybar-fit measures it (it hides modules when the bar would overflow).
+# STATUS-CMD prints polybar's format (%{F#rrggbb}...%{F-}); under waybar it becomes JSON with pango
+# markup (scripts/lib/bar.sh).
+# --slot NAME: the module's name for polybar-fit, which measures every new output (it hides
+# modules when the bar would overflow; under waybar it tells this watcher what to show).
 # --push NAME: a FIFO $XDG_RUNTIME_DIR/polybar-push/NAME takes "@@show TEXT" lines: TEXT is shown
 # at once, without running STATUS-CMD (volume.sh knows the new volume before the sound server
 # reports it). The events come through the same FIFO. Only the user can write there (0700).
+# With --push the EVENT-CMD may be left out: then only pushes and the fallback refresh update it.
+# --prefix TEXT: put in front of a non-empty text under waybar (polybar has format-prefix).
 #
 # An event source that ends (its daemon is not running yet, or restarted) is started again
 # after 1 s, every second for the first 10 s (a sound server that comes up after the bar at
 # login), then less and less often, up to every 30 s.
 set -u
 
-slot_file="" push_fifo=""
+# shellcheck source=lib/bar.sh
+. "$(dirname "$(readlink -f "$0")")/lib/bar.sh" || exit 1
+
+slot_name="" push_fifo="" prefix=""
 private_rt() { [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]]; }
-while [[ "${1:-}" == --slot || "${1:-}" == --push ]]; do
+while [[ "${1:-}" == --slot || "${1:-}" == --push || "${1:-}" == --prefix ]]; do
+    if [[ $1 == --prefix ]]; then
+        prefix=${2-}
+        shift 2
+        continue
+    fi
     [[ "${2:-}" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "polybar-watch: bad $1 name" >&2; exit 2; }
+    if [[ $1 == --slot ]]; then
+        slot_name=$2
     # only a private runtime directory (no fallback to /tmp: other users, symlinks)
-    if private_rt; then
-        if [[ $1 == --slot ]]; then
-            slot_dir="$XDG_RUNTIME_DIR/polybar-fit/$PPID"
-            mkdir -p -m 700 "$XDG_RUNTIME_DIR/polybar-fit" "$slot_dir" 2>/dev/null && slot_file="$slot_dir/$2"
-        else
-            mkdir -p -m 700 "$XDG_RUNTIME_DIR/polybar-push" 2>/dev/null && push_fifo="$XDG_RUNTIME_DIR/polybar-push/$2"
-        fi
+    elif private_rt; then
+        mkdir -p -m 700 "$XDG_RUNTIME_DIR/polybar-push" 2>/dev/null && push_fifo="$XDG_RUNTIME_DIR/polybar-push/$2"
     fi
     shift 2
 done
+bar_init "$slot_name"
+BAR_PREFIX=$prefix
 
 every=${1:-}
 [[ "$every" =~ ^[0-9]+$ ]] && (( every > 0 )) || { echo "usage: polybar-watch SECONDS STATUS-CMD -- EVENT-CMD" >&2; exit 2; }
@@ -44,14 +55,14 @@ status=()
 while (( $# )) && [[ "$1" != "--" ]]; do status+=("$1"); shift; done
 (( $# )) && shift
 events=("$@")
-(( ${#status[@]} && ${#events[@]} )) || { echo "polybar-watch: STATUS-CMD and EVENT-CMD are required" >&2; exit 2; }
+(( ${#status[@]} )) || { echo "polybar-watch: STATUS-CMD is required" >&2; exit 2; }
+(( ${#events[@]} )) || [[ -n $push_fifo ]] || { echo "polybar-watch: EVENT-CMD is required without --push" >&2; exit 2; }
 
 # GLib tools (nmcli, gdbus) buffer their output in a pipe; force line buffering
-command -v stdbuf >/dev/null && events=(stdbuf -oL "${events[@]}")
+(( ${#events[@]} )) && command -v stdbuf >/dev/null && events=(stdbuf -oL "${events[@]}")
 
 pid=""
-last=""
-# polybar closed the pipe (restart) or stops us: leave, the EXIT trap stops the event source
+# the bar closed the pipe (restart) or stops us: leave, the EXIT trap stops the event source
 trap 'exit 0' PIPE TERM INT HUP
 cleanup() {
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null
@@ -60,9 +71,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Polybar runs `exec` through `sh -c`; without `exec` in the module line, its SIGTERM only
+# The bars run `exec` through `sh -c`; without `exec` in the module line, their SIGTERM only
 # reaches that shell. Unchanged output is never written, so a broken pipe would not be
-# noticed either: leave as soon as the parent (polybar) is gone.
+# noticed either: leave as soon as the parent (the bar) is gone.
 parent=$PPID
 orphaned() {
     local stat
@@ -84,6 +95,8 @@ start_events() {
             mkfifo -m 600 "$push_fifo" || { push_fifo=""; start_events; return; }
             exec {src}<>"$push_fifo"
         fi
+        # no event source: only pushes (and the fallback refresh)
+        (( ${#events[@]} )) || { pid=""; return; }
         # The event source writes into it as well: an empty line per event (its text could
         # look like a push), and @@eof when it ends
         (
@@ -122,12 +135,7 @@ events_ended() {
     fi
 }
 
-show() {
-    [[ "$1" == "$last" ]] && return
-    last=$1
-    printf '%s\n' "$1"
-    [[ -n "$slot_file" ]] && { printf '%s\n' "$1" > "$slot_file"; } 2>/dev/null
-}
+show() { bar_show "$1"; }
 
 emit() { show "$("${status[@]}" 2>/dev/null)"; }
 

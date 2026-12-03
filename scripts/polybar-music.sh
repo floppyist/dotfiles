@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Now playing for the polybar music module (tail = true): "<icon> Title  -mm:ss"
+# Now playing for the music module of polybar (tail = true) and waybar (custom, json): "<icon> Title  -mm:ss"
 #
 # Event-driven: `playerctl --follow` prints a line when the status, the track or the
 # position changes. While playing that is once per second (the countdown), while paused
@@ -18,28 +18,18 @@ DF_ACCENT="#cc241d" DF_MUTED="#7c6f64"
 # shellcheck source=lib/polybar.sh
 . "$(dirname "$(readlink -f "$0")")/lib/polybar.sh" || exit 1
 
-# polybar-fit measures the module to keep the bar from overflowing: write the output to its
-# slot, but only when the width can change (title, state), not on every countdown tick
-slot_file="" slot_key=""
-if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]]; then
-    slot_dir="$XDG_RUNTIME_DIR/polybar-fit/$PPID"
-    mkdir -p -m 700 "$XDG_RUNTIME_DIR/polybar-fit" "$slot_dir" 2>/dev/null && slot_file="$slot_dir/music"
-fi
-emit() {
-    local key
-    printf '%s\n' "$1"
-    [[ -n "$slot_file" ]] || return 0
-    key="${#1}:${1//[0-9]/}"
-    [[ "$key" == "$slot_key" ]] && return 0
-    slot_key=$key
-    { printf '%s\n' "$1" > "$slot_file"; } 2>/dev/null
-}
+# One output path for polybar and waybar; polybar-fit measures the text (only when the width
+# can change: title, state, not every countdown tick). scripts/lib/bar.sh
+# shellcheck source=lib/bar.sh
+. "$(dirname "$(readlink -f "$0")")/lib/bar.sh" || exit 1
+bar_init music
+emit() { bar_show "$1"; }
 
-# polybar closed the pipe (restart) or stops us: leave quietly, the EXIT trap stops playerctl
+# the bar closed the pipe (restart) or stops us: leave quietly, the EXIT trap stops playerctl
 trap 'exit 0' PIPE TERM INT HUP
 
 # While nothing plays, nothing is written, so a closed pipe would go unnoticed:
-# also leave when the parent (polybar) is gone.
+# also leave when the parent (the bar) is gone.
 parent=$PPID
 orphaned() {
     local stat

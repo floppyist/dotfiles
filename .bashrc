@@ -255,7 +255,7 @@ alias vim='nvim'
 alias mutt='neomutt'
 alias mpv='mpvim'
 alias mixer='pulsemixer'
-alias cb='xclip -selection clipboard'
+alias cb='clip'
 
 # ── Tools ────────────────────────────────────────────────────────────────────
 

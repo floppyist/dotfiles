@@ -12,6 +12,8 @@
 #
 #   -y, --yes                    do not ask before starting (all, modules)
 #   --skip LIST                  leave these modules out (all)
+#   --session SESSION            x11 (i3), wayland (sway) or both; both:x11 / both:wayland choose what
+#                                logging in on tty1 starts (default: what is installed, else x11)
 #   --nvidia DRIVER              nouveau (default), nvidia, nvidia580 or nvidia470 (Void; elsewhere nouveau)
 #   --fix LIST                   hardware fixes (comma separated, see `list`): turns the module `fixes` on and
 #                                chooses exactly these (default: the ones this machine needs)
@@ -73,7 +75,7 @@ cleanup() {
     fi
     if (( ${WANT_STARTX:-0} )); then
         printf 'Starting the desktop...\n'
-        exec startx
+        exec "$DOTFILES/scripts/start-session"
     fi
 }
 
@@ -101,6 +103,7 @@ log_header() {
         printf 'system      %s %s (%s, %s, %s), user %s, shell %s\n' "$OS_NAME" "${OS_VERSION:-}" "$ARCH" "${PM:-no package manager}" "${INIT:-?}" "$USER_NAME" "$LOGIN_SHELL"
         printf 'graphics    %s%s\n' "${GPU_LIST:-none}" "$( (( GPU_NVIDIA )) && echo " (driver $NVIDIA_DRIVER)")"
         printf 'modules     %s\n' "${sel[*]}"
+        printf 'session     %s (tty1 starts %s)\n' "$SESSION" "$SESSION_START"
         (( ${SEL[kernel]:-0} )) && printf 'kernel      %s\n' "${KERNEL_VERSION:-newest of the running series}"
         (( ${SEL[fixes]:-0} )) && { fixes_chosen; printf 'fixes       %s\n' "${FIXC[*]}"; }
         printf 'boot        %s, other systems: %s\n' "$BOOTLOADER" "${OTHER_OS[*]:-none}"
@@ -289,6 +292,8 @@ main() {
             -y|--yes)     YES=1 ;;
             --skip)       skip=${2-}; shift ;;
             --skip=*)     skip=${1#*=} ;;
+            --session)    SESSION_ARG=${2-}; shift ;;
+            --session=*)  SESSION_ARG=${1#*=} ;;
             --nvidia)     NVIDIA_DRIVER=${2-}; shift ;;
             --nvidia=*)   NVIDIA_DRIVER=${1#*=} ;;
             --other-os)   OTHER_OS_ARG=${2-}; shift ;;
@@ -310,6 +315,9 @@ main() {
     done
     if [[ -n ${NVIDIA_DRIVER-} && $NVIDIA_DRIVER != @(nouveau|nvidia|nvidia580|nvidia470) ]]; then
         die "unknown NVIDIA driver '$NVIDIA_DRIVER'"
+    fi
+    if [[ -n ${SESSION_ARG-} ]]; then
+        session_set "$SESSION_ARG" || die "unknown session '$SESSION_ARG' (x11, wayland, both, both:x11, both:wayland)"
     fi
     if [[ -n ${FIX_LIST-} && ! $FIX_LIST =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]]; then
         die "invalid fix list '$FIX_LIST'"

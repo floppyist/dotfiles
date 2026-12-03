@@ -9,6 +9,10 @@ usage: displays                 menu: resolution, refresh rate, scale, position,
        displays scale           print the desktop scale and why (used by `dotfiles` for scale = auto)
        displays preset MODE [OUTPUT]
                                 internal | mirror OUTPUT | extend OUTPUT | external OUTPUT (Super+p)
+       displays primary         print the primary monitor (sway: the bar goes there)
+       displays connected       print the connected monitors (display-select.sh)
+       displays renderer        print the renderer sway needs: vulkan when a monitor has HDR on
+                                (start-sway, dotfiles.conf renderer = auto), else nothing
 
 Scale (dotfiles.conf: scale = auto). The primary monitor sets it: its pixel density (resolution
 and physical size from the EDID) divided by dotfiles.conf `auto_dpi`, in steps of 0.25, is the
@@ -24,9 +28,17 @@ The modesetting driver (Intel, AMD without xf86-video-amdgpu, nouveau) and NVIDI
 picture out of step with the monitor (tearing, a flickering pointer): there every monitor shows
 the desktop 1:1. With a fixed `scale = 1.5` in dotfiles.conf every monitor uses that, unscaled.
 
+Sway (Wayland) scales every monitor by itself: each one gets its own scale (the primary's as
+above, the others the same physical size, or the one chosen in the menu), no transforms, no
+tearing. Positions are in logical px there. A mirror is wl-mirror fullscreen on the copying
+monitor (sway cannot mirror). HDR can be switched per monitor ("HDR" in the menu; it needs the
+Vulkan renderer, which start-sway picks when a monitor has HDR on). Sway forgets runtime output
+changes on `swaymsg reload`: the layout in use is also written to
+$XDG_STATE_HOME/dotfiles/sway-outputs.conf, which the sway config includes.
+
 Layouts are remembered per set of connected monitors (output name + EDID) in
-$XDG_STATE_HOME/dotfiles/displays.json. Every change in the menu that could leave a screen dark
-is reverted after 15 s unless confirmed.
+$XDG_STATE_HOME/dotfiles/displays.json (sway: keys with "wayland:" in front). Every change in
+the menu that could leave a screen dark is reverted after 15 s unless confirmed.
 """
 import fcntl
 import hashlib
@@ -46,8 +58,15 @@ DOTFILES = os.path.join(HERE, "dotfiles")
 DEFAULTS = os.path.join(os.path.dirname(HERE), "dotfiles.conf")
 CONF = os.environ.get("DOTFILES_CONF") or os.path.join(
     os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "dotfiles.conf")
-STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
-                     "dotfiles", "displays.json")
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "dotfiles")
+STATE = os.path.join(STATE_DIR, "displays.json")
+SWAY_OUTPUTS = os.path.join(STATE_DIR, "sway-outputs.conf")
+# inside sway (Wayland): swaymsg instead of xrandr
+SWAY = bool(os.environ.get("WAYLAND_DISPLAY") and os.environ.get("SWAYSOCK"))
+# xrandr rotation -> sway transform (xrandr "left" turns the picture counter-clockwise)
+SWAY_TRANSFORM = {"normal": "normal", "left": "270", "right": "90", "inverted": "180"}
+SWAY_ROTATE = {v: k for k, v in SWAY_TRANSFORM.items()}
+MIRROR_TITLE = "dotfiles-mirror"
 CONFIRM_SECONDS = 15
 ROTATIONS = ["normal", "left", "right", "inverted"]
 SCALES = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0]
@@ -67,6 +86,7 @@ I_RES, I_RATE, I_POS = "\U000F0A24", "\U000F04C5", "\U000F004C"
 I_ROTATE, I_PRIMARY, I_BACK = "\U000F0475", "\U000F04CE", "\U000F004D"
 I_KEEP, I_REVERT, I_DETECT = "\U000F012C", "\U000F054C", "\U000F0450"
 I_MIRROR, I_SCALE = "\U000F0191", "\U000F18F4"
+I_HDR = "\U000F0D7D"                                              # md-hdr
 I_ALIGN = "\U000F11C6"                                            # md-align_vertical_center
 I_TOP, I_VCENTER, I_BOTTOM = "\U000F11C7", "\U000F11C6", "\U000F11C5"   # md-align_vertical_*
 I_LEFT, I_HCENTER, I_RIGHT = "\U000F11C2", "\U000F11C3", "\U000F11C4"   # md-align_horizontal_*
@@ -94,8 +114,125 @@ def xrandr(*args, check=False):
     return r.stdout if r.returncode == 0 else None
 
 
+def swaymsg(*args, check=False, raw=True):
+    try:
+        r = subprocess.run(["swaymsg", *(["-r"] if raw else []), *args], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        if check:
+            raise RuntimeError("swaymsg: %s" % e)
+        return None
+    if r.returncode != 0:
+        if check:
+            msg = r.stdout.strip() or r.stderr.strip() or "failed"
+            try:
+                msg = "; ".join(x.get("error", "") for x in json.loads(r.stdout) if not x.get("success")) or msg
+            except (ValueError, AttributeError, TypeError):
+                pass
+            raise RuntimeError("swaymsg: %s" % msg)
+        return None
+    return r.stdout
+
+
+def edid_of(name):
+    """The output's EDID from sysfs (card*-NAME/edid; sway's names are the kernel's), b"" if none."""
+    try:
+        for d in os.listdir("/sys/class/drm"):
+            if d.endswith("-" + name) and d.startswith("card"):
+                with open(os.path.join("/sys/class/drm", d, "edid"), "rb") as f:
+                    return f.read()
+    except OSError:
+        pass
+    return b""
+
+
+def edid_hdr(edid):
+    """True if the EDID announces HDR (a CTA-861 HDR static metadata block with the PQ curve)."""
+    for i in range(128, len(edid) - 127, 128):
+        block = edid[i:i + 128]
+        if block[0] != 0x02 or block[2] < 4:
+            continue
+        j, end = 4, min(block[2], 127)
+        while j < end:
+            tag, n = block[j] >> 5, block[j] & 0x1f
+            # extended tag 6: HDR static metadata; byte 2 = EOTFs, bit 2 = SMPTE ST 2084 (PQ)
+            if tag == 7 and n >= 2 and block[j + 1] == 6 and block[j + 2] & 0x04:
+                return True
+            j += 1 + n
+    return False
+
+
+def primary_file():
+    tag = re.sub(r"[^A-Za-z0-9]", "_", os.path.basename(os.environ.get("SWAYSOCK", "")))
+    return os.path.join(runtime_dir(), "displays-primary-%s" % tag)
+
+
+def sway_outputs():
+    """{name: output} from sway's IPC, in the shape outputs() gives for xrandr. "fb" is 1 / the
+    monitor's scale (its logical area / its pixels: the same meaning as an xrandr --scale)."""
+    text = swaymsg("-t", "get_outputs")
+    if text is None:
+        raise RuntimeError("swaymsg failed (sway not running?)")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise RuntimeError("swaymsg: bad reply")
+    try:
+        primary = open(primary_file(), encoding="utf-8").read().strip()
+    except OSError:
+        primary = ""
+    outs = {}
+    for o in data if isinstance(data, list) else []:
+        name = o.get("name", "")
+        if not NAME_RE.match(name) or o.get("non_desktop"):
+            continue
+        edid = edid_of(name)
+        ident = edid.hex() if edid else "%s|%s|%s" % (o.get("make"), o.get("model"), o.get("serial"))
+        modes = []
+        for m in o.get("modes") or []:
+            try:
+                modes.append({"w": int(m["width"]), "h": int(m["height"]), "i": "",
+                              "rate": "%.3f" % (int(m["refresh"]) / 1000), "current": False,
+                              "preferred": bool(m.get("picture_aspect_ratio") == "preferred")})
+            except (KeyError, TypeError, ValueError):
+                continue
+        cm = o.get("current_mode") or {}
+        active = bool(o.get("active"))
+        cur = {"name": name, "connected": True, "primary": name == primary, "active": active,
+               "rotate": SWAY_ROTATE.get(o.get("transform"), "normal"),
+               "mm": (int(o.get("physical_width") or 0), int(o.get("physical_height") or 0)),
+               "modes": modes, "edid": hashlib.sha1(ident.encode()).hexdigest()[:12],
+               "mode": None, "rate": None, "fb": (1.0, 1.0), "tearfree": None,
+               # HDR: the output and the renderer can (sway 1.11+), the panel says so in its EDID
+               "hdr_cmd": "hdr" in (o.get("features") or {}),
+               "hdr_ok": bool((o.get("features") or {}).get("hdr")), "hdr_edid": edid_hdr(edid),
+               "hdr": bool(o.get("hdr"))}
+        if active and cm.get("width"):
+            r = o.get("rect") or {}
+            cur["mode"] = "%dx%d" % (cm["width"], cm["height"])
+            cur["rate"] = "%.3f" % (int(cm.get("refresh") or 0) / 1000) if cm.get("refresh") else None
+            sc = float(o.get("scale") or 1.0)
+            cur["fb"] = (round(1 / sc, 4), round(1 / sc, 4))
+            w, h = rotated(cur["mode"], cur["rotate"])
+            cur["geom"] = [w, h, int(r.get("x", 0)), int(r.get("y", 0))]
+            for m in modes:
+                if (m["w"], m["h"]) == (cm["width"], cm["height"]) and m["rate"] == cur["rate"]:
+                    m["current"] = True
+            if not modes:     # virtual outputs (headless) list none
+                modes.append({"w": cm["width"], "h": cm["height"], "i": "", "rate": cur["rate"],
+                              "current": True, "preferred": True})
+        # sway does not mark the preferred mode: the largest one, at its highest rate
+        if modes and not any(m["preferred"] for m in modes):
+            best = max(modes, key=lambda m: (m["w"] * m["h"], float(m["rate"] or 0)))
+            best["preferred"] = True
+        outs[name] = cur
+    return outs
+
+
 def outputs(probe=False):
-    """{name: output} from xrandr (--current unless probe: no re-probe, no flicker)."""
+    """{name: output} from xrandr (--current unless probe: no re-probe, no flicker); sway: IPC."""
+    if SWAY:
+        return sway_outputs()
     text = xrandr("--verbose") if probe else xrandr("--current", "--verbose")
     if text is None:
         raise RuntimeError("xrandr failed (no X display?)")
@@ -300,6 +437,9 @@ def plan(lay, outs):
             own[n] = desk
         else:
             own[n] = chosen_scale(lay[n]) or (desk * d / dp if d and dp else desk)
+    if SWAY:
+        # sway scales each monitor itself: always possible
+        return desk, own, fixed is None and len(on) > 1
     return desk, own, fixed is None and len(on) > 1 and tear_free(outs, on)
 
 
@@ -308,6 +448,20 @@ def fit(lay, outs):
     tearing, else 1 (each monitor shows the desktop 1:1). Returns the desktop scale."""
     desk, own, free = plan(lay, outs)
     on = active(lay)
+    if SWAY:
+        # every monitor its own scale (sway draws it sharp); fb = 1 / scale. A mirror keeps its
+        # own too: wl-mirror fits the copied picture to it. Multiples of 1/120 are what the
+        # fractional-scale protocol can say exactly.
+        for n in on:
+            sc = own[n]
+            if n != primary_of(lay) and abs(sc / desk - 1) < FB_SNAP:
+                sc = desk
+            sc = min(4.0, max(0.5, round(sc * 120) / 120))
+            lay[n]["fb"] = round(1 / sc, 4)
+            t = lay[n].get("same_as")
+            if not (t in on and t != n and not lay[t].get("same_as")):
+                lay[n]["same_as"] = None
+        return desk
     for n in on:
         fb = min(FB_MAX, max(FB_MIN, desk / own[n])) if free else 1.0
         lay[n]["fb"] = 1.0 if abs(fb - 1) < FB_SNAP else round(fb, 4)
@@ -329,6 +483,8 @@ def fit(lay, outs):
 
 def scaled(lay):
     """True if a monitor of the layout is scaled (a transform: software pointer, no page flips)."""
+    if SWAY:
+        return False
     return any(abs(lay[n].get("fb", 1.0) - 1) > 0.001 for n in active(lay))
 
 
@@ -471,7 +627,21 @@ def current_layout(outs, saved=None):
                   "primary": o["primary"], "fb": round(o["fb"][0], 4),
                   "scale": s.get("scale") if isinstance(s.get("scale"), (int, float)) else None,
                   "same_as": s.get("same_as") if isinstance(s.get("same_as"), str) else None}
+        if SWAY:
+            # HDR as it is where sway can switch it, else what was chosen (on after a new login)
+            lay[n]["hdr"] = o["hdr"] if o.get("hdr_ok") else s.get("hdr") is True
     # two monitors at the same spot (e.g. xrandr --same-as): the second one mirrors the first
+    if SWAY:
+        # a running copy (wl-mirror) is a mirror at the spot of what it copies (the model's
+        # convention; sway_commands() moves it aside again)
+        copies = set(running_mirrors().values())
+        for n in active(lay):
+            t = lay[n].get("same_as")
+            if t in lay and not lay[t].get("off") and (n, t) in copies:
+                lay[n]["x"], lay[n]["y"] = lay[t]["x"], lay[t]["y"]
+            else:
+                lay[n]["same_as"] = None
+        return lay
     on = sorted(active(lay), key=lambda n: (not lay[n]["primary"], not INTERNAL_RE.match(n), n))
     for i, n in enumerate(on):
         for m in on[:i]:
@@ -513,13 +683,114 @@ def xrandr_args(lay, outs):
     return args
 
 
+def sway_scale(e):
+    """The monitor's sway scale (fb = 1 / scale, rounded to 1/120 like fit() made it)."""
+    return round(120 / e.get("fb", 1.0)) / 120
+
+
+def sway_commands(lay, outs):
+    """`output` commands for the layout. Mirrors go right of everything (wl-mirror shows the
+    copy there; sway has no mirroring of its own)."""
+    cmds = []
+    on = active(lay)
+    right = max((lay[n]["x"] + size(lay[n])[0] for n in on if not lay[n].get("same_as")), default=0)
+    for n, o in sorted(outs.items()):
+        e = lay.get(n)
+        if e is None or e.get("off"):
+            if o["active"] or e is not None:
+                cmds.append("output %s disable" % n)
+            continue
+        x, y = e["x"], e["y"]
+        if e.get("same_as"):
+            x, y = right, 0
+            right += size(e)[0]
+        mode = e["mode"] + ("@%sHz" % e["rate"] if e.get("rate") else "")
+        c = "output %s enable mode %s pos %d %d transform %s scale %s" % (
+            n, mode, x, y, SWAY_TRANSFORM[e["rotate"]], ("%.6f" % sway_scale(e)).rstrip("0").rstrip("."))
+        # HDR only where sway can (1.11+, Vulkan renderer): the panel's own wish is kept in "hdr"
+        if o.get("hdr_cmd") and o.get("hdr_ok"):
+            c += " hdr %s" % ("on" if e.get("hdr") else "off")
+        cmds.append(c)
+    return cmds
+
+
+def sway_conf(lay, outs):
+    """The layout as sway config lines, included by the sway config: `swaymsg reload` would
+    otherwise put every monitor back to its defaults."""
+    lines = ["# Written by `displays` (scripts/displays): the monitor layout in use. Do not edit."]
+    lines += [c for c in sway_commands(lay, outs)]
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = SWAY_OUTPUTS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, SWAY_OUTPUTS)
+
+
+def running_mirrors():
+    """{pid: (mirroring output, copied output)} of our wl-mirror processes in this sway."""
+    sock = os.environ.get("SWAYSOCK", "")
+    found = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + pid).st_uid != os.getuid():
+                continue
+            argv = open("/proc/%s/cmdline" % pid, "rb").read().decode("utf-8", "replace").split("\0")
+            env = open("/proc/%s/environ" % pid, "rb").read().split(b"\0")
+        except OSError:
+            continue
+        if os.path.basename(argv[0]) == "wl-mirror" and MIRROR_TITLE in argv and "--fullscreen-output" in argv \
+                and ("SWAYSOCK=" + sock).encode() in env:
+            i = argv.index("--fullscreen-output")
+            args = [a for a in argv if a]
+            if i + 1 < len(argv) and args:
+                found[int(pid)] = (argv[i + 1], args[-1])
+    return found
+
+
+def mirrors(lay):
+    """wl-mirror fullscreen on every mirroring monitor; old ones of this sway stopped."""
+    for pid in running_mirrors():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    for n in active(lay):
+        t = lay[n].get("same_as")
+        if not t:
+            continue
+        try:
+            subprocess.Popen(["wl-mirror", "--title", MIRROR_TITLE, "--fullscreen-output", n, t],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            notify("Display", "Mirroring needs wl-mirror", "critical")
+
+
 def apply_layout(lay, outs):
+    if SWAY:
+        cmds = sway_commands(lay, outs)
+        # one message: sway applies the outputs together (no step in between with overlaps)
+        if cmds:
+            swaymsg("; ".join(cmds), check=True)
+        p = primary_of(lay)
+        try:
+            with open(primary_file(), "w", encoding="utf-8") as f:
+                f.write((p or "") + "\n")
+        except OSError:
+            pass
+        sway_conf(lay, outs)
+        mirrors(lay)
+        return
     xrandr(*xrandr_args(lay, outs), check=True)
 
 
 # ── saved layouts ──────────────────────────────────────────────────────────────
 
 def setup_key(outs):
+    if SWAY:
+        return "wayland:" + ",".join(sorted("%s=%s" % (n, o["edid"]) for n, o in outs.items() if o["connected"]))
     return ",".join(sorted("%s=%s" % (n, o["edid"]) for n, o in outs.items() if o["connected"]))
 
 
@@ -554,7 +825,8 @@ def valid_entry(e, o):
             and e.get("rotate") in ROTATIONS and (e.get("rate") is None or e.get("rate") in rates(o, e["mode"]))
             and (e.get("scale") is None or (isinstance(e["scale"], num) and 0.5 <= e["scale"] <= 4))
             and isinstance(e.get("fb", 1.0), num) and 0.2 <= e.get("fb", 1.0) <= 8
-            and (e.get("same_as") is None or isinstance(e["same_as"], str)))
+            and (e.get("same_as") is None or isinstance(e["same_as"], str))
+            and isinstance(e.get("hdr", False), bool))
 
 
 def extend(outs, cur):
@@ -605,7 +877,8 @@ def restore(probe=False):
 
 
 def same(a, b):
-    keys = ("off", "mode", "x", "y", "rotate", "primary")
+    keys = ("off", "mode", "x", "y", "rotate", "primary", "same_as", "hdr") if SWAY else \
+        ("off", "mode", "x", "y", "rotate", "primary")
     for n in set(a) | set(b):
         ea, eb = a.get(n, {}), b.get(n, {})
         if any(ea.get(k) != eb.get(k) for k in keys) or abs(ea.get("fb", 1) - eb.get("fb", 1)) > 0.001:
@@ -630,7 +903,10 @@ def preset(mode, out=None):
     def on(n, primary):
         e = lay[n]
         if e.get("off"):
-            e = lay[n] = {"mode": preferred(outs[n]), "rate": None, "rotate": "normal", "scale": None}
+            pm = preferred(outs[n])
+            if pm is None:      # sway: a virtual output that is off lists no modes
+                raise RuntimeError("%s reports no modes" % n)
+            e = lay[n] = {"mode": pm, "rate": None, "rotate": "normal", "scale": None}
         e.update(primary=primary, same_as=None)
         return e
     for n in lay:
@@ -704,6 +980,8 @@ def scale_report():
 def scaling_text(e, times="\u00d7"):
     """"scaled down 1.5\u00d7" for a monitor with a transform (not for a mirror), else ""."""
     fb = e.get("fb", 1.0)
+    if SWAY:
+        return "scale %s" % fmt(sway_scale(e))
     if e.get("same_as") or abs(fb - 1) <= 0.001:
         return ""
     return "scaled down %s%s" % (fmt(fb), times) if fb > 1 else "scaled up %s%s" % (fmt(1 / fb), times)
@@ -753,6 +1031,10 @@ def describe(n, lay, outs):
     if e.get("rate"):
         parts.append("%s Hz" % fmt(float(e["rate"])))
     sc = scaling_text(e)
+    if SWAY:
+        sc = "scale %s" % fmt(sway_scale(e))
+        if e.get("hdr"):
+            sc += "  \u00b7  HDR"
     if e.get("primary") or sc or chosen_scale(e) is not None:
         parts.append(sc or "scale %s" % fmt(plan(lay, outs)[0] if e.get("primary") else chosen_scale(e)))
     if e["rotate"] != "normal":
@@ -887,6 +1169,16 @@ def align_menu(name, outs, lay):
     return lay
 
 
+def hdr_text(e, o):
+    if o.get("hdr_ok"):
+        return "on" if e.get("hdr") else "off"
+    if conf_value("renderer") == "gles2":
+        return "off (needs renderer = vulkan in dotfiles.conf)"
+    if e.get("hdr"):
+        return "on after logging in again (Vulkan renderer)"
+    return "off (switches sway to the Vulkan renderer)"
+
+
 def icon(n, e):
     if e.get("off"):
         return I_OFF
@@ -932,6 +1224,9 @@ def output_menu(name, outs, lay):
                      "%s  Scale         %s" % (I_SCALE, scale_text(name, lay, outs)),
                      "%s  Rotation      %s" % (I_ROTATE, e["rotate"])]
             acts += ["mode", "rate", "scale", "rotate"]
+            if SWAY and (o.get("hdr_ok") or (o.get("hdr_cmd") and o.get("hdr_edid"))):
+                rows.append("%s  HDR           %s" % (I_HDR, hdr_text(e, o)))
+                acts.append("hdr")
             if others:
                 rows.append("%s  Position      %s" % (I_POS, where(name, lay) or "%d, %d" % (e["x"], e["y"])))
                 acts.append("pos")
@@ -1015,6 +1310,19 @@ def output_menu(name, outs, lay):
             else:
                 old.pop(name, None)
             confirm = k == "same"
+        elif act == "hdr":
+            if not o.get("hdr_ok") and conf_value("renderer") == "gles2":
+                notify("HDR", "needs renderer = vulkan (or auto) in dotfiles.conf")
+                continue
+            new[name]["hdr"] = not e.get("hdr")
+            confirm = False
+            if not o.get("hdr_ok"):
+                # the renderer cannot: remembered, start-sway picks Vulkan at the next login
+                save(new, outs)
+                notify("HDR %s" % ("on" if new[name]["hdr"] else "off"),
+                       "%s  \u00b7  after logging in again (Vulkan renderer)" % name)
+                lay = new
+                continue
         elif act == "primary":
             for n in active(new):
                 new[n]["primary"] = n == name
@@ -1067,8 +1375,102 @@ def runtime_dir():
     return d
 
 
+def renderer():
+    """The renderer for the next sway: dotfiles.conf `renderer`, auto = vulkan when a saved
+    layout has HDR on (only Vulkan can), else wlroots' own choice ("")."""
+    want = conf_value("renderer") or "auto"
+    if want in ("gles2", "vulkan"):
+        return want
+    for lay in load_saved().values():
+        if isinstance(lay, dict) and any(isinstance(e, dict) and e.get("hdr") is True for e in lay.values()):
+            return "vulkan"
+    return ""
+
+
+def sway_watch():
+    """sway: output events from its IPC -> restore + dotfiles apply --layout. The first restore
+    right away (the session just started: the saved layout of these monitors)."""
+    sock = os.environ.get("SWAYSOCK", "")
+    tag = re.sub(r"[^A-Za-z0-9]", "_", os.path.basename(sock))
+    lock = open(os.path.join(runtime_dir(), "displays-watch-%s.lock" % tag), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
+    import socket
+    import struct
+
+    def subscribe():
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.connect(sock)
+        body = json.dumps(["output"]).encode()
+        c.sendall(b"i3-ipc" + struct.pack("=II", len(body), 2) + body)
+        return c
+
+    def read_msg(c):
+        head = b""
+        while len(head) < 14:
+            chunk = c.recv(14 - len(head))
+            if not chunk:
+                raise ConnectionError
+            head += chunk
+        n = struct.unpack("=I", head[6:10])[0]
+        body = b""
+        while len(body) < n:
+            chunk = c.recv(n - len(body))
+            if not chunk:
+                raise ConnectionError
+            body += chunk
+        return body
+
+    def changed(known, first=False):
+        try:
+            outs = outputs()
+        except RuntimeError:
+            return known
+        key = setup_key(outs)
+        if key == known and not first:
+            return known
+        try:
+            what = restore()
+        except RuntimeError as e:
+            notify("Display", str(e), "critical")
+            return key
+        if what or not first:
+            refresh()
+        if not first:
+            on = [n for n, o in outputs().items() if o["active"]]
+            notify("Monitors changed", "%s  \u00b7  %s" % (", ".join(on), what or "unchanged"))
+        return key
+
+    try:
+        c = subscribe()
+        read_msg(c)                       # {"success": true}
+    except (OSError, ConnectionError):
+        return 1
+    known = changed(None, first=True)
+    while True:
+        try:
+            read_msg(c)
+            # one hotplug sends several events: wait until they stop
+            end = time.monotonic() + 1.5
+            while True:
+                r, _, _ = select.select([c], [], [], max(0, end - time.monotonic()))
+                if not r:
+                    break
+                read_msg(c)
+                end = time.monotonic() + 1.5
+        except (OSError, ConnectionError):
+            return 0                       # sway is gone: the session ended
+        known = changed(known)
+
+
 def watch():
     """One watcher per display: udev drm events -> restore + dotfiles apply --layout."""
+    if SWAY:
+        return sway_watch()
     tag = re.sub(r"[^A-Za-z0-9]", "_", os.environ.get("DISPLAY", ""))
     lock = open(os.path.join(runtime_dir(), "displays-watch%s.lock" % tag), "w")
     try:
@@ -1157,6 +1559,21 @@ def main(argv):
             return 0
         if cmd == "watch":
             return watch()
+        if cmd == "connected":
+            for n, o in sorted(outputs().items()):
+                if o["connected"]:
+                    print(n)
+            return 0
+        if cmd == "primary":
+            p = primary_of(current_layout(outputs()))
+            if p:
+                print(p)
+            return 0 if p else 1
+        if cmd == "renderer":
+            r = renderer()
+            if r:
+                print(r)
+            return 0
     except RuntimeError as e:
         print("displays: %s" % e, file=sys.stderr)
         if cmd == "menu":

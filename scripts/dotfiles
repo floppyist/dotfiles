@@ -13,15 +13,16 @@ usage: dotfiles apply [--no-reload] [--layout]
 
 Two files: dotfiles.conf in the repository root holds the defaults and documents every key;
 your own settings live in ~/.config/dotfiles.conf (only the keys you change; it wins).
-`apply` renders templates/* into ~/.config/dotfiles/, which the configs of i3, polybar, rofi,
-dunst, alacritty, tmux, neovim, neomutt, GTK, fzf and Firefox include. Shell scripts source
-~/.config/dotfiles/theme.sh. The mouse cursor theme is drawn into ~/.icons/dotfiles
+`apply` renders templates/* into ~/.config/dotfiles/, which the configs of i3, sway, polybar,
+waybar, rofi, dunst, alacritty, tmux, neovim, neomutt, GTK, fzf and Firefox include. Shell scripts
+source ~/.config/dotfiles/theme.sh. The mouse cursor theme is drawn into ~/.icons/dotfiles
 (scripts/dotfiles-cursors). Hardware (temperature sensor, backlight) is looked up on every
-apply; .xinitrc runs one at every login.
+apply; .xinitrc and start-sway run one at every login.
 
-scale = auto takes the factor from the primary monitor (`displays scale`: its density / auto_dpi;
-`displays` scales the others so a window has the same physical size everywhere); without X the
-last applied factor is kept.
+X11 (i3): scale = auto takes the factor from the primary monitor (`displays scale`: its density /
+auto_dpi; `displays` scales the others so a window has the same physical size everywhere); without
+X the last applied factor is kept. Wayland (sway): sway scales every monitor itself (`displays`
+sets each one's scale), so everything is rendered at scale 1 here.
 """
 import colorsys
 import glob
@@ -55,7 +56,7 @@ GRUVBOX = {
 ANSI = ["red", "green", "yellow", "blue", "purple", "aqua"]  # index + 1 = ANSI color number
 TERMINALS = ["alacritty", "kitty", "wezterm", "xterm", "urxvt", "st"]
 CURSOR_STYLES = ["light", "dark", "accent"]
-CURSOR_THEME = "dotfiles"      # the name in .Xresources, .xinitrc and gtk-3.0/settings.ini
+CURSOR_THEME = "dotfiles"      # the name in .Xresources, .xinitrc, start-sway and gtk-3.0/settings.ini
 CURSOR_DIR = os.path.join(HOME, ".icons", CURSOR_THEME)   # ~/.icons: xcb-cursor (i3) does not
                                                           # search ~/.local/share/icons
 YES_NO = ["yes", "no"]
@@ -99,6 +100,8 @@ SCHEMA = {
     "cursor_style": ("choice", "light", CURSOR_STYLES),
     "cursor_size": ("int", "32", 16, 128),
     "terminal": ("choice", "alacritty", TERMINALS),
+    "session": ("choice", "x11", ["x11", "wayland"]),
+    "renderer": ("choice", "auto", ["auto", "gles2", "vulkan"]),
     "keyboard_layout": ("xkb", "auto"),
     "wallpaper": ("path?", ""),
     "screenshot_dir": ("path", "auto"),
@@ -282,10 +285,21 @@ def scaled(n, s):
     return max(1, round(n * s)) if n else 0
 
 
+def display_server(c=None):
+    """The session the files are rendered for: "wayland" inside sway (or while start-sway prepares
+    it), "x11" inside X, else the one dotfiles.conf `session` starts (the installer, a tty)."""
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DOTFILES_SESSION") == "wayland":
+        return "wayland"
+    if os.environ.get("DISPLAY") or os.environ.get("DOTFILES_SESSION") == "x11":
+        return "x11"
+    return c["session"] if c else "x11"
+
+
 def monitor_scale():
-    """(factor, reason) for scale = auto from `displays scale`: the scale of the primary monitor
-    (`displays` scales the others to the same physical size); None without X."""
-    if not os.environ.get("DISPLAY") or os.environ.get("DOTFILES_NO_X"):
+    """(factor, reason) from `displays scale`: X11 (scale = auto) the scale of the primary monitor
+    (`displays` scales the others to the same physical size); sway: the primary monitor's own
+    scale. None without a display."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) or os.environ.get("DOTFILES_NO_X"):
         return None
     try:
         r = subprocess.run([sys.executable, os.path.join(REPO, "scripts", "displays"), "scale"],
@@ -300,6 +314,10 @@ def monitor_scale():
 
 
 def effective_scale(c):
+    if display_server(c) == "wayland":
+        # sway scales every monitor by itself (`displays` sets each one's scale): the files are
+        # drawn at scale 1, in logical px
+        return 1.0, "wayland: sway scales each monitor (displays)"
     if c["scale"] != "auto":
         return float(c["scale"]), "dotfiles.conf"
     found = monitor_scale()
@@ -311,13 +329,17 @@ def effective_scale(c):
     return 1.0, "no X display"
 
 
-def firefox_dppx(extra, session_gdk):
-    """layout.css.devPixelsPerPx. Firefox multiplies a set value by the system text scale
+def firefox_dppx(extra, session_gdk, wayland=False):
+    """layout.css.devPixelsPerPx. X11: Firefox multiplies a set value by the system text scale
     (Xft.dpi / 96, divided by GDK_SCALE through GDK_DPI_SCALE), and -1 means GDK_SCALE times that
     text scale, which already is `scale`. So only firefox_scale is written, times the GDK_SCALE
-    this session started with."""
+    this session started with. Wayland: -1 follows the scale of each monitor; a set value is
+    used as it is on every monitor, so firefox_scale times the primary monitor's scale."""
     if abs(extra - 1) < 0.005:
         return "-1.0"
+    if wayland:
+        found = monitor_scale()
+        return "%.2f" % (extra * (found[0] if found else 1.0))
     gdk = os.environ.get("GDK_SCALE") or str(session_gdk)
     gdk = int(gdk) if re.fullmatch(r"[1-4]", gdk) else 1
     return "%.2f" % (extra * gdk)
@@ -419,6 +441,51 @@ DISPLAY_KEY = {
     "bluetooth": "bindsym XF86Display exec --no-startup-id ~/.local/bin/bluetooth-toggle.sh",
     "none": "# XF86Display is not bound (display_key = none)",
 }
+SWAY_DISPLAY_KEY = {
+    "display": "bindsym XF86Display exec ~/.local/bin/display-select.sh",
+    "bluetooth": "bindsym XF86Display exec ~/.local/bin/bluetooth-toggle.sh",
+    "none": "# XF86Display is not bound (display_key = none)",
+}
+# polybar module -> waybar module (config/waybar/config.jsonc); gaps are CSS there (class "lead")
+WAYBAR_MODULE = {"fit": "custom/fit", "music": "custom/music", "tray": "tray", "wlan": "custom/wlan",
+                 "ip": "custom/ip", "vpn": "custom/vpn", "bluetooth": "custom/bluetooth",
+                 "volume": "custom/volume", "backlight": "custom/backlight", "cpu": "custom/cpu",
+                 "memory": "custom/memory", "temp": "custom/temp", "battery": "custom/battery",
+                 "date": "custom/date"}
+
+
+def sway_keyboard(layout):
+    """input type:keyboard lines for dotfiles.conf `keyboard_layout` (auto: none)."""
+    if layout == "auto":
+        return "# keyboard_layout = auto: the layout sway gets from XKB_DEFAULT_LAYOUT or its default"
+    layouts, variants = [], []
+    for part in layout.split(","):
+        m = re.fullmatch(r"([a-z]+)(?:\(([a-z0-9_]+)\))?", part)
+        layouts.append(m.group(1))
+        variants.append(m.group(2) or "")
+    lines = ["input type:keyboard xkb_layout %s" % ",".join(layouts)]
+    if any(variants):
+        lines.append("input type:keyboard xkb_variant %s" % ",".join(variants))
+    return "\n".join(lines)
+
+
+def sway_input(c):
+    """input lines for mice and touchpads (the same keys input-setup sets with xinput on X11)."""
+    out = []
+    if c["mouse_acceleration"] != "auto":
+        out.append("input type:pointer accel_profile %s" % c["mouse_acceleration"])
+    if c["mouse_speed"] != "auto":
+        out.append("input type:pointer pointer_accel %s" % c["mouse_speed"])
+    if c["touchpad_tap"] != "auto":
+        out.append("input type:touchpad tap %s" % ("enabled" if c["touchpad_tap"] == "yes" else "disabled"))
+    if c["touchpad_natural_scroll"] != "auto":
+        out.append("input type:touchpad natural_scroll %s" %
+                   ("enabled" if c["touchpad_natural_scroll"] == "yes" else "disabled"))
+    if c["touchpad_acceleration"] != "auto":
+        out.append("input type:touchpad accel_profile %s" % c["touchpad_acceleration"])
+    if c["touchpad_speed"] != "auto":
+        out.append("input type:touchpad pointer_accel %s" % c["touchpad_speed"])
+    return "\n".join(out) or "# every mouse and touchpad setting is auto"
 
 
 def resolve(c):
@@ -428,6 +495,8 @@ def resolve(c):
     def px(n):
         return str(scaled(n, s))
 
+    v["display_server"] = display_server(c)
+    wayland = v["display_server"] == "wayland"
     v["scale"] = "%.2f" % s
     v["scale_pct"] = str(round(s * 100))
     v["scale_reason"] = why
@@ -437,7 +506,7 @@ def resolve(c):
     gdk = int(s) if s >= 2 else 1
     v["gdk_scale"] = str(gdk)
     v["gdk_dpi_scale"] = "%.3f" % (1 / gdk)
-    v["firefox_dppx"] = firefox_dppx(float(c["firefox_scale"]), gdk)
+    v["firefox_dppx"] = firefox_dppx(float(c["firefox_scale"]), gdk, v["display_server"] == "wayland")
     v["bar_height_px"] = px(c["bar_height"])
     # i3's rule for its own borders and gaps (logical_px): unscaled below 1.25, rounded up above
     bw = int(c["border_width"])
@@ -471,8 +540,9 @@ def resolve(c):
     # pt * dpi/72 px * 0.6 em (JetBrains Mono's advance). Firefox: the selected tab's underline,
     # the download line.
     v["term_bar_width"] = str(max(1, int(int(c["font_size_terminal"]) * 0.8 * s) // 2))
-    # notifications sit 12 px below the bar and 12 px from the right edge
-    v["notify_offset_y"] = str(int(c["bar_height"]) + 12)
+    # notifications sit 12 px below the bar and 12 px from the right edge (on Wayland the
+    # compositor keeps them out of the bar's area already)
+    v["notify_offset_y"] = "12" if wayland else str(int(c["bar_height"]) + 12)
     # xset s <saver> <cycle>: xss-lock starts the saver after <saver> s and locks after <cycle> more
     lock, saver = int(c["lock_after"]), int(c["screensaver_after"])
     v["lock_cycle"] = str(max(lock - saver, 1)) if lock else "0"
@@ -490,6 +560,25 @@ def resolve(c):
     v["backlight_device"] = backlight_device(c["backlight"])
     v["bar_modules_right"] = bar_modules(c, v["temperature_path"], v["backlight_device"])
     v["display_key_binding"] = DISPLAY_KEY[c["display_key"]]
+    # sway (templates/sway.conf): logical px, sway scales each monitor
+    v["sway_display_key_binding"] = SWAY_DISPLAY_KEY[c["display_key"]]
+    if wp and os.path.isfile(wp):
+        v["sway_wallpaper"] = 'output * bg "%s" fill' % wp
+    else:
+        v["sway_wallpaper"] = "output * bg %s solid_color" % c["bg"]
+    v["sway_keyboard"] = sway_keyboard(c["keyboard_layout"])
+    v["sway_input"] = sway_input(c)
+    # waybar (templates/waybar.*): fonts in px at 96 dpi, the padding cell of JetBrains Mono (0.6 em)
+    fb = int(c["font_size_bar"]) * 96 / 72
+    v["bar_font_px"] = "%g" % round(fb, 2)
+    v["bar_font_small_px"] = "%g" % round(small * 96 / 72, 2)
+    v["bar_cell_px"] = "%g" % round(fb * 0.6, 2)
+    # padding moves the centered text by half of it
+    v["bar_music_shift_px"] = str(2 * max(0, round(int(c["font_size_bar"]) * 0.3) - round(small * 0.3)))
+    v["tray_spacing"] = "10"
+    v["tray_icon_px"] = str(round(int(c["bar_height"]) * 0.5))
+    v["waybar_modules_right"] = ", ".join('"%s"' % WAYBAR_MODULE[m] for m in v["bar_modules_right"].split()
+                                          if m in WAYBAR_MODULE)
     return v
 
 
@@ -514,6 +603,9 @@ def theme_sh(v):
     out = ["# Generated by `dotfiles apply` from dotfiles.conf. Do not edit: changes are overwritten.",
            "# shellcheck shell=bash"]
     for k in sorted(v):
+        # config lines for one program only (sway_*, waybar_*, ...): not for shell scripts
+        if "\n" in v[k] or k.startswith(("sway_", "waybar_")):
+            continue
         out.append("DF_%s=%s" % (k.upper(), shlex.quote(v[k])))
     return "\n".join(out) + "\n"
 
@@ -635,9 +727,11 @@ def firefox_scale(path, dppx):
 
 def cursors(v):
     """Draw the cursor theme (only when colors, size or the drawing code changed)."""
+    # sway loads the theme at cursor_size times each monitor's scale: the common ones too
+    sizes = {int(v["cursor_size_px"])} | {min(256, round(int(v["cursor_size"]) * f)) for f in (1, 1.25, 1.5, 2)}
     cmd = [sys.executable, os.path.join(REPO, "scripts", "dotfiles-cursors"), "build", CURSOR_DIR,
            "body=" + v["cursor_body"], "edge=" + v["cursor_edge"], "accent=" + v["accent"],
-           "red=" + v["red"], "size=" + v["cursor_size_px"]]
+           "red=" + v["red"]] + ["size=%d" % n for n in sorted(sizes)]
     try:
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError) as e:
@@ -695,9 +789,39 @@ def xrdb_merge(res):
         return False
 
 
+def reload_sway(changed, old, v, layout):
+    """Inside sway: `swaymsg reload` re-reads sway.conf (colors, input, keyboard, wallpaper,
+    cursor) and runs its exec_always lines again: waybar, swayidle, the dimming of inactive windows."""
+    done = []
+    reloaded = "sway.conf" in changed and run(["swaymsg", "reload"])
+    if reloaded:
+        done.append("sway")
+    if not reloaded and any(old.get(k) != v[k] for k in ("screensaver_after", "lock_after", "display_off_after")):
+        if run([os.path.join(REPO, "scripts", "idle-setup")]):
+            done.append("idle times")
+    if not reloaded and old.get("compositor") not in (None, v["compositor"]):
+        if run([os.path.join(REPO, "scripts", "compositor"), "--restart"]):
+            done.append("window dimming")
+    if "cursors" in changed and not reloaded:
+        if run(["swaymsg", "seat * xcursor_theme %s %s" % (CURSOR_THEME, v["cursor_size_px"])]):
+            done.append("cursor")
+    if layout:
+        run([os.path.join(REPO, "scripts", "polybar-backlight.sh"), "--check"])
+    if (layout or "waybar.jsonc" in changed or "waybar.css" in changed or "theme.sh" in changed) \
+            and not reloaded and running("waybar"):
+        if run([os.path.join(XDG_CONFIG, "waybar", "launch.sh")]):
+            done.append("waybar")
+    return done
+
+
 def reload(changed, old, v, layout=False):
     done = []
-    x11 = bool(os.environ.get("DISPLAY"))
+    if os.environ.get("WAYLAND_DISPLAY"):
+        if running("sway"):
+            done += reload_sway(changed, old, v, layout)
+        x11 = False
+    else:
+        x11 = bool(os.environ.get("DISPLAY"))
     # The scale: Xft.dpi is what i3, GTK, Qt, alacritty (live) and rofi's fonts follow
     dpi_changed = x11 and xrdb_value("Xft.dpi") != v["dpi"] and xrdb_merge("Xft.dpi: %s\n" % v["dpi"])
     if dpi_changed:
@@ -783,11 +907,15 @@ def apply(no_reload, layout=False):
                             ("firefox.css", "firefox (restart)"), ("firefox scale", "firefox (restart)"),
                             ("cursors", "programs (new cursors on their next start, i3 after a restart)"),
                             ("theme.sh", "shells and lock screen (next start)")) if f in changed]
+    # the other session's window manager reads its file when it starts
+    for f, wm, n in (("i3.conf", "i3", "i3 (next X session)"), ("sway.conf", "sway", "sway (next Wayland session)")):
+        if f in changed and not any(d.startswith(wm) for d in done):
+            later.append(n)
     if later:
         print("dotfiles: picked up by %s" % ", ".join(dict.fromkeys(later)))
     if old.get("cursor_size_px") not in (None, v["cursor_size_px"]):
         print("dotfiles: the cursor size reaches every program after logging in again (XCURSOR_SIZE)")
-    if old.get("scale") not in (None, v["scale"]):
+    if old.get("scale") not in (None, v["scale"]) and v["display_server"] == "x11":
         print("dotfiles: GTK and Qt programs pick the scale up on their next start; at 2 and above "
               "their widgets after logging in again (GDK_SCALE)")
     return 0

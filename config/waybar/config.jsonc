@@ -1,0 +1,170 @@
+// waybar  ·  status line on sway, the twin of ~/.config/polybar/config.ini
+//
+// Layout: workspaces on the left, grouped "capsules" on the right
+//         [music] tray [wifi ip vpn bluetooth] [volume brightness] [cpu ram temp] [battery] [clock]
+// The modules are the polybar scripts: they print polybar's format, and scripts/lib/bar.sh turns
+// it into waybar's JSON (pango markup) when the parent is waybar. Padding = spaces in "format"
+// (one cell each, like polybar's format-padding); the gap in front of a capsule is the class
+// "lead" (style.css), which polybar-fit gives the first visible module of every capsule.
+//
+// Overflow: polybar-fit (module "custom/fit") measures both halves and hides, in this order,
+// until it fits: cpu/memory/temp, volume/brightness, music (scripts/polybar-fit).
+//
+// launch.sh starts it on the primary monitor of `displays` with a small file that includes this
+// one; the height, the module list, the tray size and the brightness module come from
+// dotfiles.conf (~/.config/dotfiles/waybar.jsonc, templates/waybar.jsonc).
+//
+// Updates are event-driven wherever an event exists (no polling, no battery cost):
+//   workspaces, mode         waybar (sway IPC)
+//   volume, brightness       polybar-watch: pactl subscribe; pushes from the keys
+//   music                    playerctl --follow (1/s while playing, nothing otherwise)
+//   wifi, ip, vpn,           polybar-watch: nmcli monitor, ip monitor, gdbus monitor,
+//   bluetooth, battery       udevadm monitor (+ a slow fallback refresh)
+//   cpu, ram, temp, clock    bar-sys: bash loops reading /proc and /sys, no programs started
+{
+    "include": ["~/.config/dotfiles/waybar.jsonc"],
+    "layer": "top",
+    "position": "top",
+    "spacing": 0,
+    "margin": 0,
+    "fixed-center": false,
+    "reload_style_on_change": false,
+
+    "modules-left": ["sway/workspaces", "sway/mode"],
+    "modules-center": [],
+
+    "sway/workspaces": {
+        // only the workspaces of this monitor, in number order (polybar: pin-workspaces, index-sort)
+        "all-outputs": false,
+        "disable-scroll": true,
+        "format": "  {name}  "
+    },
+
+    // binding mode (resize, ...)
+    "sway/mode": {
+        "format": "  󰩨 {}  ",
+        "tooltip": false
+    },
+
+    // overflow manager: shows nothing (see the top of this file and scripts/polybar-fit)
+    "custom/fit": {
+        "exec": "exec ~/.local/bin/polybar-fit",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "tooltip": false
+    },
+
+    // ── music ──────────────────────────────────────────────────────────────────
+    "custom/music": {
+        "exec": "exec ~/.local/bin/polybar-music.sh",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "playerctl play-pause",
+        "on-click-right": "playerctl next"
+    },
+
+    // ── net: wifi + ip + vpn + bluetooth ───────────────────────────────────────
+    "custom/wlan": {
+        // refresh on every NetworkManager event, the signal strength every 30 s
+        "exec": "exec ~/.local/bin/polybar-watch --slot wlan 30 ~/.local/bin/polybar-wlan.sh --status -- nmcli monitor",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/polybar-wlan.sh"
+    },
+    "custom/ip": {
+        // address of the active connection (WiFi or LAN); hidden while offline. Click: copy it
+        "exec": "exec ~/.local/bin/polybar-watch --slot ip 120 ~/.local/bin/polybar-ip.sh --status -- ip -o monitor address route",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/polybar-ip.sh --copy"
+    },
+    "custom/vpn": {
+        // active VPN (green, yellow while connecting), a grey shield when profiles exist, else hidden.
+        // Click: menu (connect, import, FRITZ!Box, manage). Right click: toggle the last used profile
+        "exec": "exec ~/.local/bin/polybar-watch --slot vpn 60 ~/.local/bin/polybar-vpn.sh --status -- nmcli monitor",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/vpn",
+        "on-click-right": "~/.local/bin/vpn toggle"
+    },
+    "custom/bluetooth": {
+        // refresh on bluez D-Bus signals (power, connect, disconnect)
+        "exec": "exec ~/.local/bin/polybar-watch --slot bluetooth 60 ~/.local/bin/polybar-bluetooth.sh --status -- gdbus monitor --system --dest org.bluez",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/polybar-bluetooth.sh",
+        "on-click-right": "~/.local/bin/bluetooth-toggle.sh"
+    },
+
+    // ── audio: volume + brightness (brightness: ~/.config/dotfiles/waybar.jsonc) ─
+    "custom/volume": {
+        // hidden without a sound server or card; volume.sh pushes a new value into the capsule
+        // itself (--push volume): no wait for the sound server
+        "exec": "exec ~/.local/bin/polybar-watch --slot volume --push volume 30 ~/.local/bin/polybar-volume.sh --status -- ~/.local/bin/polybar-volume.sh --events",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        // click: mute; wheel: 5 % steps with the on-screen bar, like the volume keys
+        "on-click": "~/.local/bin/volume.sh mute",
+        "on-click-right": "~/.local/bin/terminal.sh --float pulsemixer",
+        "on-scroll-up": "~/.local/bin/volume.sh up",
+        "on-scroll-down": "~/.local/bin/volume.sh down"
+    },
+
+    // ── system: cpu + memory + temperature ─────────────────────────────────────
+    "custom/cpu": {
+        "exec": "exec ~/.local/bin/bar-sys cpu",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false
+    },
+    "custom/memory": {
+        "exec": "exec ~/.local/bin/bar-sys memory",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false
+    },
+    "custom/temp": {
+        // the sensor dotfiles.conf `temperature_sensor` picked (the module is left out without one)
+        "exec": "exec ~/.local/bin/bar-sys temp",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false
+    },
+
+    // ── battery ────────────────────────────────────────────────────────────────
+    "custom/battery": {
+        // refresh on power_supply uevents (charger plugged in/out, capacity steps), at least every
+        // minute. The script pads itself, so low battery can paint the whole capsule red
+        "exec": "exec ~/.local/bin/polybar-watch --slot battery 60 ~/.local/bin/polybar-battery.sh --status -- udevadm monitor --udev --subsystem-match=power_supply",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": "{}",
+        "tooltip": false
+    },
+
+    // ── clock: accent block, mirrors the focused workspace on the left ─────────
+    "custom/date": {
+        // click: the full date. polybar-fit makes room for it before it switches
+        "exec": "exec ~/.local/bin/bar-sys date",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": "  {}  ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/polybar-fit --toggle-date"
+    }
+}

@@ -26,7 +26,7 @@ run() { "$@" || notify -u critical "Power action failed" "$*"; }
 case "${ACTIONS[$IDX]}" in
     lock)     exec "$HOME/.local/bin/lock.sh" ;;
     suspend)  run loginctl suspend ;;
-    logout)   confirm "Log out"   && run i3-msg exit ;;
+    logout)   confirm "Log out"   && if [[ -n ${SWAYSOCK-} ]]; then run swaymsg exit; else run i3-msg exit; fi ;;
     reboot)   confirm "Reboot"    && run loginctl reboot ;;
     poweroff) confirm "Shut down" && run loginctl poweroff ;;
 esac

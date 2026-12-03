@@ -9,6 +9,7 @@
 #   @bin:NAME  too old: the pinned upstream release binary into ~/.local (install/upstream.sh)
 #   a b c      several packages (no comments inside the table)
 #   Alpine: polkit comes as polkit-elogind (with elogind)
+#   gtk-session-lock (the Wayland lock screen): not in Fedora and Alpine, swaylock locks there
 #
 # Checked against the repositories of Arch, Debian 13, Ubuntu 26.04, Fedora 45 and Alpine 3.24 (2026-11).
 # Debian 13 is too old for fzf (0.60: --gutter needs 0.66), Neovim (0.10: LazyVim needs 0.11.2)
@@ -37,6 +38,18 @@ xclip                     | =                          | =                      
 xbanish                   | @src:xbanish               | =                              | ~      | =                                   | =
 scrot                     | =                          | =                              | ~      | =                                   | =
 xss-lock                  | =                          | =                              | ~      | =                                   | @src:xss-lock
+sway                      | =                          | =                              | ~      | =                                   | =
+swaybg                    | =                          | =                              | ~      | =                                   | =
+swayidle                  | =                          | =                              | ~      | =                                   | =
+swaylock                  | =                          | =                              | ~      | =                                   | =
+Waybar                    | waybar                     | waybar                         | ~      | waybar                              | waybar
+grim                      | =                          | =                              | ~      | =                                   | =
+wl-clipboard              | =                          | =                              | ~      | =                                   | =
+wl-mirror                 | =                          | =                              | ~      | =                                   | =
+xorg-server-xwayland      | xorg-xwayland              | xwayland                       | ~      | xorg-x11-server-Xwayland            | xwayland eudev eudev-openrc
+xdg-desktop-portal-wlr    | =                          | =                              | ~      | =                                   | =
+gtk-layer-shell           | =                          | gir1.2-gtklayershell-0.1       | ~      | =                                   | =
+gtk-session-lock          | =                          | gir1.2-gtksessionlock-0.1      | ~      | -                                   | -
 i3lock-color              | @src:i3lock-color          | @src:i3lock-color              | ~      | @src:i3lock-color                   | =
 libXScrnSaver             | libxss                     | libxss1                        | ~      | =                                   | libxscrnsaver
 dbus                      | =                          | dbus dbus-user-session         | ~      | =                                   | dbus dbus-x11 dbus-openrc

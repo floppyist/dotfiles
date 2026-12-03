@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""polybar-fit: keep the whole status line on the bar.
+"""polybar-fit: keep the whole status line on the bar (polybar on X11, waybar on sway).
 
 Polybar never shrinks modules: when the right block is wider than the free space, it is
-cut off on the right, so the clock disappears first. This daemon runs as an empty polybar
-module, estimates the width of both blocks and hides module groups until everything fits:
+cut off on the right, so the clock disappears first (waybar grows past the edge the same way).
+This daemon runs as an empty bar module, estimates the width of both blocks and hides module
+groups until everything fits:
 
     1. cpu memory temp        2. volume backlight        3. music
 
@@ -14,19 +15,27 @@ long form is reserved before it is shown, so it never pushes the clock off the b
 
 The estimate is exact for this bar: the font is monospaced and every glyph, the Nerd Font
 icons included, advances one cell, so width = cells x cell width; the tray follows
-polybar's own formula. Nothing polls:
+polybar's own formula (waybar: the CSS of config/waybar/style.css pads in cells too).
+Nothing polls:
     script modules   polybar-watch --slot NAME and polybar-music.sh write their output to the
-                     state directory, watched with inotify
-    workspaces       i3 IPC events (the left block)
-    tray icons       X events on the bar window (the icons are its child windows)
+                     state directory, watched with inotify (waybar: bar-sys too)
+    workspaces       i3 / sway IPC events (the left block)
+    tray icons       X events on the bar window (the icons are its child windows); waybar:
+                     the StatusNotifierWatcher on the session bus
+    bar width        the bar window (X11); waybar: the output's width from sway IPC
     clock click      `polybar-fit --toggle-date` writes a request file
+
+Hiding: polybar's IPC (module_hide/module_show). Waybar cannot hide a module from outside, so the
+decision goes to the file .view next to the slots, and every module (.pid-NAME) gets SIGUSR1 and
+shows it (scripts/lib/bar.sh): hidden modules print nothing, the first visible module of a capsule
+gets the class "lead" (the gap in front of it), the clock its long or short form.
 
 Usage:
     polybar-fit                  the daemon (polybar module: exec = exec polybar-fit, tail = true)
     polybar-fit --toggle-date    click on the clock
     polybar-fit --explain [PID]  print the current estimate (for the running bar)
 
-Keep MODULES/GROUPS in sync with ~/.config/polybar/config.ini.
+Keep MODULES/GROUPS in sync with ~/.config/polybar/config.ini and config/waybar/style.css.
 """
 import ctypes
 import ctypes.util
@@ -201,12 +210,15 @@ def runtime_base():
     return os.path.join(rt, "polybar-fit")
 
 
+BARS = ("polybar", "waybar")
+
+
 def polybar_pid_from_ancestors():
     pid = os.getppid()
     for _ in range(6):
         if pid <= 1:
             break
-        if proc_comm(pid) == "polybar":
+        if proc_comm(pid) in BARS:
             return pid
         pid = proc_ppid(pid)
     return 0
@@ -355,12 +367,13 @@ class X:
 # ── i3 IPC ───────────────────────────────────────────────────────────────────
 
 I3_MAGIC = b"i3-ipc"
-I3_GET_WORKSPACES, I3_SUBSCRIBE = 1, 2
+I3_GET_WORKSPACES, I3_SUBSCRIBE, I3_GET_OUTPUTS = 1, 2, 3
 
 
 class I3:
     def __init__(self):
-        path = os.environ.get("I3SOCK") or subprocess.run(
+        path = os.environ.get("SWAYSOCK") if os.environ.get("WAYLAND_DISPLAY") else None
+        path = path or os.environ.get("I3SOCK") or subprocess.run(
             ["i3", "--get-socketpath"], capture_output=True, text=True, timeout=5).stdout.strip()
         self.path = path
         self.cmd = self._connect()
@@ -406,6 +419,15 @@ class I3:
         _, ws = self._recv(self.cmd)
         return [w.get("name", "") for w in ws or [] if not output or w.get("output") == output]
 
+    def output_width(self, output):
+        """Width of an output in logical px (sway: the bar spans it), the first one without a name."""
+        self._send(self.cmd, I3_GET_OUTPUTS, "")
+        _, outs = self._recv(self.cmd)
+        for o in outs or []:
+            if o.get("active") and (not output or o.get("name") == output):
+                return int((o.get("rect") or {}).get("width") or 0)
+        return 0
+
     def read_event(self):
         """Returns True if the event can change the width of the left block."""
         typ, ev = self._recv(self.events)
@@ -417,6 +439,60 @@ class I3:
         if kind == 0 and isinstance(ev, dict) and ev.get("change") in ("focus", "urgent"):
             return False                    # workspace focus/urgency: same names, same width
         return True
+
+
+# ── waybar: tray items on the session bus ─────────────────────────────────────
+
+SNW = "org.kde.StatusNotifierWatcher"
+
+
+class Tray:
+    """Number of tray items (waybar's tray shows every registered StatusNotifierItem). A `gdbus
+    monitor` on the watcher tells when items come and go."""
+
+    def __init__(self):
+        self.mon = None
+        self.buf = b""
+        try:
+            self.mon = subprocess.Popen(["gdbus", "monitor", "--session", "--dest", SNW],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
+        except OSError:
+            self.mon = None
+
+    def fileno(self):
+        return self.mon.stdout.fileno()
+
+    def drain(self):
+        """Read what the monitor printed; True if it is still running."""
+        try:
+            chunk = os.read(self.fileno(), 65536)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.mon = None
+            return False
+        return True
+
+    def count(self):
+        try:
+            out = subprocess.run(["gdbus", "call", "--session", "--dest", SNW, "--object-path",
+                                  "/StatusNotifierWatcher", "--method", "org.freedesktop.DBus.Properties.Get",
+                                  SNW, "RegisteredStatusNotifierItems"],
+                                 capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        m = re.search(r"\[(.*)\]", out)
+        return len(re.findall(r"'[^']*'", m.group(1))) if m else 0
+
+
+def die_with_parent():
+    try:
+        ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6").prctl(1, signal.SIGTERM)
+    except OSError:
+        pass
 
 
 # ── inotify (ctypes, libc) ───────────────────────────────────────────────────
@@ -448,16 +524,24 @@ class Inotify:
 # ── the estimate ─────────────────────────────────────────────────────────────
 
 class Layout:
-    def __init__(self, order):
+    def __init__(self, order, waybar=False):
         df = theme_values()
         size0 = int(df.get("DF_FONT_SIZE_BAR", "14") or 14)
         size1 = int(df.get("DF_FONT_SIZE_BAR_SMALL", "11") or 11)
         adv = font_advance(df.get("DF_FONT", "JetBrainsMono Nerd Font"))
-        # cairo hints the advance to whole pixels (measured: 14 pt -> 11 px, 11 pt -> 9 px)
-        dpi = num(df.get("DF_DPI"), DPI)
-        self.cell = [round(size0 * dpi / 72 * adv), round(size1 * dpi / 72 * adv)]
-        height = num(df.get("DF_BAR_HEIGHT_PX"), 40)
-        self.tray_spacing = num(df.get("DF_TRAY_SPACING_PX"), TRAY_SPACING_PX)
+        self.waybar = waybar
+        if waybar:
+            # logical px: points at 96 dpi (sway scales each monitor itself); the CSS pads with
+            # the same cell (DF_BAR_CELL_PX)
+            self.cell = [size0 * 96 / 72 * adv, size1 * 96 / 72 * adv]
+            height = num(df.get("DF_BAR_HEIGHT"), 40)
+            self.tray_spacing = num(df.get("DF_TRAY_SPACING"), TRAY_SPACING_PX)
+        else:
+            # cairo hints the advance to whole pixels (measured: 14 pt -> 11 px, 11 pt -> 9 px)
+            dpi = num(df.get("DF_DPI"), DPI)
+            self.cell = [round(size0 * dpi / 72 * adv), round(size1 * dpi / 72 * adv)]
+            height = num(df.get("DF_BAR_HEIGHT_PX"), 40)
+            self.tray_spacing = num(df.get("DF_TRAY_SPACING_PX"), TRAY_SPACING_PX)
         self.tray_size = round(height * TRAY_SIZE_PCT / 100)
         self.order = order
         # capsules: (gap module in front or None, [modules]); "fit" is invisible
@@ -516,7 +600,8 @@ class Layout:
         for gap, mods in self.capsules:
             content = sum(self.module_px(m, data) for m in mods if m not in hidden)
             if gap:
-                if content > 0 and before:
+                # waybar: the tray keeps its gap even as the first capsule (CSS, it has no class)
+                if content > 0 and (before or (self.waybar and "tray" in mods)):
                     px += self.cell[0]
                 else:
                     gaps_hidden.add(gap)
@@ -528,7 +613,7 @@ class Layout:
         """The set of modules to hide, and the numbers behind it."""
         base = {"date"} if long_date else {"date-long"}
         left = self.left_px(data)
-        free = data["width"] - left - (BLOCK_GAP_PX if left else 0) - SAFETY_PX
+        free = data["width"] - left - (BLOCK_GAP_PX if left and not self.waybar else 0) - SAFETY_PX
         level, hidden = 0, set(base)
         for level in range(len(self.groups) + 1):
             hidden = set(base).union(*self.groups[:level])
@@ -537,6 +622,16 @@ class Layout:
                 break
         hidden |= gaps
         return hidden, {"left": left, "right": width, "free": free, "level": level}
+
+    def leads(self, data, hidden):
+        """Waybar: the first visible module of every capsule that gets its gap."""
+        out, before = set(), False
+        for gap, mods in self.capsules:
+            shown = [m for m in mods if m not in hidden and self.module_px(m, data) > 0]
+            if shown and gap and before:
+                out.add(shown[0])
+            before = before or bool(shown)
+        return out
 
     def managed(self):
         mods = {m for g in self.groups for m in g} | {g for g, _ in self.capsules if g}
@@ -588,6 +683,9 @@ def bar_args(pid):
 
 
 def module_order(pid):
+    if proc_comm(pid) == "waybar":
+        mods = theme_values().get("DF_BAR_MODULES_RIGHT", "").split()
+        return mods or DEFAULT_ORDER
     args, name = bar_args(pid)
     if name:
         try:
@@ -604,8 +702,13 @@ class Daemon:
     def __init__(self, pid, statedir):
         self.pid = pid
         self.statedir = statedir
-        self.layout = Layout(module_order(pid))
-        self.x = X()
+        self.waybar = proc_comm(pid) == "waybar"
+        self.layout = Layout(module_order(pid), self.waybar)
+        self.x = None if self.waybar else X()
+        self.tray = Tray() if self.waybar else None
+        self.tray_n = 0
+        self.width = 0
+        self.view = None         # waybar: the last .view written
         self.i3 = None
         self.output = os.environ.get("MONITOR", "")
         self.long_date = False
@@ -618,19 +721,61 @@ class Daemon:
         try:
             self.i3 = I3()
             self.workspaces = self.i3.workspaces(self.output)
+            if self.waybar:
+                self.width = self.i3.output_width(self.output)
         except (OSError, ConnectionError, ValueError, subprocess.SubprocessError):
             self.i3 = None
 
     def data(self):
+        if self.waybar:
+            return {"slots": read_slots(self.statedir), "workspaces": self.workspaces,
+                    "mode": self.i3.mode if self.i3 else "", "tray": self.tray_n, "width": self.width}
         return {"slots": read_slots(self.statedir), "workspaces": self.workspaces,
                 "mode": self.i3.mode if self.i3 else "", "tray": self.x.tray_icons(),
                 "width": self.x.bar_width()}
+
+    def apply_waybar(self, data, hidden):
+        """Write the decision for the modules and wake them up (only when it changed)."""
+        long_date = "date" in hidden          # the short clock hidden: the long one shows
+        # one clock module here: "date" shows the long form instead of being hidden
+        hidden = hidden - {"date", "date-long"}
+        view = "hidden %s\nlead %s\ndate %s\n" % (
+            " ".join(sorted(hidden)), " ".join(sorted(self.layout.leads(data, hidden))),
+            "long" if long_date else "short")
+        if view == self.view:
+            return
+        path = os.path.join(self.statedir, ".view")
+        try:
+            fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(view)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            return
+        self.view = view
+        for name in os.listdir(self.statedir):
+            if not name.startswith(".pid-"):
+                continue
+            try:
+                with open(os.path.join(self.statedir, name)) as f:
+                    pid = int(f.read().strip() or 0)
+            except (OSError, ValueError):
+                continue
+            # only our modules: children of this bar
+            if pid > 1 and proc_ppid(pid) == self.pid:
+                try:
+                    os.kill(pid, signal.SIGUSR1)
+                except OSError:
+                    pass
 
     def apply(self):
         data = self.data()
         if data["width"] <= 0:
             return
         hidden, _ = self.layout.plan(data, self.long_date)
+        if self.waybar:
+            self.apply_waybar(data, hidden)
+            return
         changes = []
         for m in sorted(self.layout.managed()):
             want = m in hidden
@@ -655,13 +800,16 @@ class Daemon:
             self.long_date = not self.long_date
 
     def run(self):
-        for _ in range(40):                 # the bar window appears right after start
+        for _ in range(40 if self.x else 0):    # the bar window appears right after start
             if self.x.find_bar(self.pid):
                 break
             time.sleep(0.25)
         else:
-            log("bar window not found")
-            return
+            if self.x:
+                log("bar window not found")
+                return
+        if self.tray:
+            self.tray_n = self.tray.count()
         self.connect_i3()
         ino = Inotify(self.statedir)
         i3_retry = 0.0
@@ -678,13 +826,15 @@ class Daemon:
                 self.handle_requests()
                 self.apply()
             waits = [s for s in (ino, self.x, self.i3) if s is not None]
+            if self.tray and self.tray.mon:
+                waits.append(self.tray)
             timeout = None
             if self.retry_at:
                 timeout = max(0.0, self.retry_at - time.monotonic())
             if self.i3 is None:
                 timeout = 2.0 if timeout is None else min(timeout, 2.0)
             # X events may already sit in Xlib's queue: drain before sleeping
-            if self.x.drain():
+            if self.x and self.x.drain():
                 self.dirty = True
                 continue
             ready, _, _ = select.select(waits, [], [], timeout)
@@ -697,10 +847,18 @@ class Daemon:
                 elif src is self.x:
                     if self.x.drain():
                         self.dirty = True
+                elif src is self.tray:
+                    self.tray.drain()
+                    # an item registered or went away (its bus name vanished)
+                    time.sleep(0.1)
+                    self.tray_n = self.tray.count()
+                    self.dirty = True
                 elif src is self.i3:
                     try:
                         if self.i3.read_event():
                             self.workspaces = self.i3.workspaces(self.output)
+                            if self.waybar:
+                                self.width = self.i3.output_width(self.output)
                             self.dirty = True
                     except (OSError, ConnectionError, ValueError):
                         self.i3 = None      # i3 restart: reconnect
@@ -723,7 +881,7 @@ def statedir_for(pid, create=False):
 def cleanup_stale(base):
     try:
         for name in os.listdir(base):
-            if name.isdigit() and proc_comm(int(name)) != "polybar":
+            if name.isdigit() and proc_comm(int(name)) not in BARS:
                 shutil.rmtree(os.path.join(base, name), ignore_errors=True)
     except OSError:
         pass
@@ -731,10 +889,11 @@ def cleanup_stale(base):
 
 def main_daemon():
     pid = os.getppid()
-    if proc_comm(pid) != "polybar":
-        log("must run as a polybar module (exec = exec polybar-fit)")
+    if proc_comm(pid) not in BARS:
+        log("must run as a polybar or waybar module (exec = exec polybar-fit)")
         return 1
-    print("", flush=True)          # the module itself shows nothing
+    # the module itself shows nothing
+    print('{"text":""}' if proc_comm(pid) == "waybar" else "", flush=True)
     statedir = statedir_for(pid, create=True)
     if statedir is None:
         log("XDG_RUNTIME_DIR missing or not private, overflow handling disabled")
@@ -770,44 +929,56 @@ def main_toggle_date():
                      os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         os.close(fd)
         return 0
-    # no daemon: toggle without the space check
+    # no daemon: toggle without the space check (waybar: only with the daemon)
+    if proc_comm(pid) == "waybar":
+        return 1
     polybar_action(pid, "date", "toggle")
     polybar_action(pid, "date-long", "toggle")
     return 0
 
 
 def main_explain(arg=""):
-    pids = [int(p) for p in os.listdir("/proc") if p.isdigit() and proc_comm(int(p)) == "polybar"
+    pids = [int(p) for p in os.listdir("/proc") if p.isdigit() and proc_comm(int(p)) in BARS
             and os.stat(f"/proc/{p}").st_uid == os.getuid()]
     if arg.isdigit() and int(arg) in pids:
         pids = [int(arg)]
     if not pids:
-        print("no polybar running")
+        print("no polybar or waybar running")
         return 1
     pid = pids[0]
+    waybar = proc_comm(pid) == "waybar"
     statedir = statedir_for(pid) or ""
-    layout = Layout(module_order(pid))
-    x = X()
-    if not x.find_bar(pid):
-        print("bar window not found")
-        return 1
+    layout = Layout(module_order(pid), waybar)
     try:
         env = dict(a.split("=", 1) for a in open(f"/proc/{pid}/environ", "rb").read()
                    .decode("utf-8", "replace").split("\0") if "=" in a)
+    except OSError:
+        env = {}
+    width = tray = 0
+    if waybar:
+        tray = Tray().count()
+    else:
+        x = X()
+        if not x.find_bar(pid):
+            print("bar window not found")
+            return 1
+        tray, width = x.tray_icons(), x.bar_width()
+    try:
         i3 = I3()
         ws = i3.workspaces(env.get("MONITOR", ""))
+        if waybar:
+            width = i3.output_width(env.get("MONITOR", ""))
     except (OSError, ConnectionError, ValueError, subprocess.SubprocessError):
         ws = []
-    data = {"slots": read_slots(statedir), "workspaces": ws, "mode": "", "tray": x.tray_icons(),
-            "width": x.bar_width()}
-    print(f"bar {data['width']} px, cell {layout.cell[0]}/{layout.cell[1]} px, "
-          f"tray icons {data['tray']}, workspaces {ws}")
+    data = {"slots": read_slots(statedir), "workspaces": ws, "mode": "", "tray": tray, "width": width}
+    print(f"{'waybar' if waybar else 'polybar'} {pid}: {data['width']} px, cell "
+          f"{layout.cell[0]:g}/{layout.cell[1]:g} px, tray icons {data['tray']}, workspaces {ws}")
     for long_date in (False, True):
         hidden, n = layout.plan(data, long_date)
-        print(f"{'long' if long_date else 'short'} date: left {n['left']} + right {n['right']} px "
-              f"(free {n['free']}), level {n['level']}, hidden: {' '.join(sorted(hidden))}")
+        print(f"{'long' if long_date else 'short'} date: left {n['left']:g} + right {n['right']:g} px "
+              f"(free {n['free']:g}), level {n['level']}, hidden: {' '.join(sorted(hidden))}")
     for gap, mods in layout.capsules:
-        print(f"  {gap or '-':10} " + "  ".join(f"{m}={layout.module_px(m, data)}" for m in mods))
+        print(f"  {gap or '-':10} " + "  ".join(f"{m}={layout.module_px(m, data):g}" for m in mods))
     return 0
 
 

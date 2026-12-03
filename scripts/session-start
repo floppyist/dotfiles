@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Background services of the desktop session that the system does not start by itself.
-# i3 runs this once (exec). Each one only when it is installed and not running yet:
+# i3 and sway run this once (exec). Each one only when it is installed and not running yet:
 #   polkit agent   the password dialog for system changes (NetworkManager, ...). Each
 #                  distribution puts it somewhere else.
 #   PipeWire       pipewire, pipewire-pulse, wireplumber. Distributions with systemd start them
@@ -9,6 +9,13 @@
 set -u
 
 HERE=$(dirname "$(readlink -f "$0")")
+
+# sway: D-Bus-activated services (the screen-sharing portal xdg-desktop-portal-wlr, notification
+# helpers) need to know the Wayland display
+if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v dbus-update-activation-environment >/dev/null; then
+    dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+        SWAYSOCK XCURSOR_THEME XCURSOR_SIZE DISPLAY 2>/dev/null
+fi
 "$HERE/polybar-backlight.sh" --restore >/dev/null 2>&1
 
 running() { pgrep -u "$UID" -x "$1" >/dev/null; }

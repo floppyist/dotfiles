@@ -23,7 +23,7 @@ case "${1:---status}" in
             notify "No IP address" "Not connected"
             exit 1
         fi
-        printf '%s' "$addr" | xclip -selection clipboard
+        printf '%s' "$addr" | "$(dirname "$(readlink -f "$0")")/clip"
         notify "IP address copied" "$addr"
         ;;
     *)

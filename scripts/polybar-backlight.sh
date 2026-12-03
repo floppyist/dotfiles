@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Backlight (polybar ipc module, brightness keys and mouse wheel, with the on-screen bar)
+# Backlight (polybar ipc module / waybar push module, brightness keys and mouse wheel, with the
+# on-screen bar)
 # Usage: polybar-backlight.sh [up|down]   (no argument: print the current percentage)
 #        polybar-backlight.sh up|down --wheel   the mouse wheel: 5 % per notch
 #        polybar-backlight.sh --check     after a monitor change: the built-in panel comes back
@@ -17,7 +18,7 @@
 # Devices with fewer than 100 levels, or that only brightnessctl may set, jump instead.
 #
 # 0 %: below the lowest step the built-in panel goes dark (black picture through its gamma, the
-# backlight at its minimum), for a mirrored or second monitor. Only while another monitor is on:
+# backlight at its minimum; sway: the panel's power off), for a mirrored or second monitor. Only while another monitor is on:
 # with the panel alone it stops at 5 %. Up brings it back; so does unplugging the other monitor
 # (`displays` runs --check through `dotfiles apply --layout`) and logging in again (--restore).
 set -u
@@ -81,15 +82,41 @@ show() {
         percent "$1"
         value=$P text="$P%" summary="󰃠  Brightness  $P%"
     fi
-    polybar-msg action "#backlight.send.$text" >/dev/null 2>&1 8>&- 9>&- &
+    capsule "$text" 8>&- 9>&- &
     notify-send -a osd -u low -h string:x-dunst-stack-tag:brightness -h "int:value:$value" \
         "$summary" >/dev/null 2>&1 8>&- 9>&- &
 }
 
-# The built-in panel's xrandr output (eDP, LVDS, DSI) -> PANEL; OTHERS: other monitors are on
+# The capsule's new text: polybar's IPC hook, waybar's push FIFO (polybar-watch --push backlight;
+# <> never blocks on a FIFO)
+capsule() {
+    local fifo=${XDG_RUNTIME_DIR:-}/polybar-push/backlight fd
+    if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+        [[ -n ${XDG_RUNTIME_DIR:-} && -p $fifo && -O $fifo ]] || return 0
+        exec {fd}<>"$fifo" || return 0
+        printf '@@show %s\n' "$1" >&"$fd"
+        exec {fd}<&-
+    else
+        polybar-msg action "#backlight.send.$1" >/dev/null 2>&1
+    fi
+}
+
+# The built-in panel's output (eDP, LVDS, DSI) -> PANEL; OTHERS: other monitors are on
 panel_outputs() {
     local name rest
     PANEL="" OTHERS=0
+    if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+        command -v swaymsg >/dev/null || return 1
+        # "Output eDP-1 'Make Model Serial' (focused)", "(disabled)" when off
+        while read -r name rest; do
+            [[ $name == Output ]] || continue
+            name=${rest%% *}
+            [[ $rest == *"(disabled)"* ]] && continue
+            if [[ $name =~ ^(eDP|LVDS|DSI) && -z $PANEL ]]; then PANEL=$name; else OTHERS=1; fi
+        done < <(swaymsg -p -t get_outputs 2>/dev/null)
+        [[ -n $PANEL ]]
+        return
+    fi
     [[ -n ${DISPLAY-} ]] && command -v xrandr >/dev/null || return 1
     while read -r name rest; do
         [[ $rest == connected* && $name =~ ^(eDP|LVDS|DSI) && -z $PANEL ]] && PANEL=$name
@@ -106,7 +133,11 @@ panel_on() {
     local out=""
     read -r _ out 2>/dev/null < "$OFF_FILE"
     [[ $out =~ ^[A-Za-z0-9-]+$ ]] || { panel_outputs; out=$PANEL; }
-    [[ -n $out && -n ${DISPLAY-} ]] && xrandr --output "$out" --brightness 1 >/dev/null 2>&1
+    if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+        [[ -n $out ]] && swaymsg output "$out" power on >/dev/null 2>&1
+    elif [[ -n $out && -n ${DISPLAY-} ]]; then
+        xrandr --output "$out" --brightness 1 >/dev/null 2>&1
+    fi
     rm -f "$OFF_FILE"
 }
 
@@ -232,7 +263,12 @@ press() {
         # below the lowest step: the panel off, while another monitor shows the desktop
         mkdir -p "${OFF_FILE%/*}"
         printf '%s %s\n' "$p" "$PANEL" > "$OFF_FILE"
-        xrandr --output "$PANEL" --brightness 0 >/dev/null 2>&1
+        if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+            # sway: the panel's power off (it keeps its workspaces and its place in the layout)
+            swaymsg output "$PANEL" power off >/dev/null 2>&1
+        else
+            xrandr --output "$PANEL" --brightness 0 >/dev/null 2>&1
+        fi
         new=0 dur=150000
     else
         p=$(( (p - step + 4) / 5 * 5 ))
@@ -275,7 +311,7 @@ case "${1:-}" in
         (( new < LOW )) && new=$LOW
         write_raw "$new"
         private_run && rm -f "$STATE"
-        polybar-msg action "#backlight.send.$was%" >/dev/null 2>&1
+        capsule "$was%"
         ;;
     *)
         percent "$CURR"

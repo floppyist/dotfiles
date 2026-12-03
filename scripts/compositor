@@ -3,7 +3,8 @@
 #   auto     OpenGL (glx); xrender when that fails (no OpenGL: virtual machines, old GPUs)
 #   glx, egl, xrender   that one
 #   off      no compositor (no transparency, no vsync)
-# i3 runs this with exec_always: a running picom is left alone, so `i3 restart` only brings
+# sway: no picom (sway composites itself), sway-dim dims the windows without focus; off = none.
+# i3 and sway run this with exec_always: a running picom is left alone, so `i3 restart` only brings
 # back a crashed one. --restart (dotfiles apply after a change) stops ours first.
 # Usage: compositor [--restart]
 set -u
@@ -11,6 +12,29 @@ set -u
 DF_COMPOSITOR=auto
 # shellcheck source=/dev/null
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
+
+# sway composites itself: only the dimming of inactive windows (sway-dim, like picom's rule)
+if [[ -n ${WAYLAND_DISPLAY-} ]]; then
+    HERE=$(dirname "$(readlink -f "$0")")
+    # ours: a python3 running sway-dim for this sway
+    ours() {
+        local p
+        for p in $(pgrep -u "$UID" -x python3); do
+            [[ $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) == *"/sway-dim "* ]] || continue
+            [[ $(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null) == *"SWAYSOCK=$SWAYSOCK"* ]] && echo "$p"
+        done
+    }
+    if [[ ${1:-} == --restart || $DF_COMPOSITOR == off ]]; then
+        pids=$(ours)
+        [[ -n $pids ]] && kill $pids 2>/dev/null
+    fi
+    if [[ $DF_COMPOSITOR == off ]]; then
+        exec python3 "$HERE/sway-dim" --off
+    fi
+    [[ -n $(ours) ]] && exit 0
+    setsid -f python3 "$HERE/sway-dim" >/dev/null 2>&1
+    exit 0
+fi
 
 if [[ ${1:-} == --restart ]]; then
     pkill -u "$UID" -x picom

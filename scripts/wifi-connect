@@ -78,7 +78,7 @@ def notify(summary, body="", critical=False):
 def ask_password(ssid, why=""):
     """The password (rofi's password field, or the terminal without X); None if cancelled."""
     text = f"{why}Password for {clean(ssid)}"
-    if not os.environ.get("DISPLAY"):
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         if not sys.stdin.isatty():
             raise Fail("no display and no terminal to ask for the password")
         try:

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Start the desktop dotfiles.conf `session` names: x11 (startx: ~/.xinitrc, i3) or wayland
+# (start-sway). ~/.bash_profile runs it after logging in on tty1 (./install.sh writes that).
+# If the chosen one is not installed, the other one starts.
+set -u
+HERE=$(dirname "$(readlink -f "$0")")
+
+session=$("$HERE/dotfiles" get session 2>/dev/null)
+case $session in
+    wayland)
+        command -v sway >/dev/null && exec "$HERE/start-sway"
+        command -v startx >/dev/null && exec startx ;;
+    *)
+        command -v startx >/dev/null && exec startx
+        command -v sway >/dev/null && exec "$HERE/start-sway" ;;
+esac
+echo "start-session: neither startx nor sway is installed (./install.sh)" >&2
+exit 1
