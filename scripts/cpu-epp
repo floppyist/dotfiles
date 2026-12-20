@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# The CPU's energy performance preference (EPP; drivers amd-pstate-epp, intel_pstate) for GameMode:
+#   cpu-epp performance   while a game runs (the value before is kept)
+#   cpu-epp restore       back to the value before
+# ~/.config/gamemode.ini runs it (custom start / end). GameMode's own way, the governor
+# "performance", leaves the preference at performance after the game on these drivers.
+# Writing needs the udev rule 91-cpu-epp.rules (the group gamemode may set it). Without EPP
+# (acpi-cpufreq): does nothing.
+set -u
+
+SAVE=${XDG_RUNTIME_DIR:-/tmp}/cpu-epp.saved
+FILES=(/sys/devices/system/cpu/cpu[0-9]*/cpufreq/energy_performance_preference)
+[[ -e ${FILES[0]} ]] || exit 0
+
+set_all() {
+    local f ok=1
+    for f in "${FILES[@]}"; do printf '%s\n' "$1" > "$f" 2>/dev/null || ok=0; done
+    (( ok ))
+}
+
+case ${1-} in
+    performance)
+        # several games at once: GameMode runs this once, but keep the first value anyway
+        [[ -s $SAVE ]] || cat "${FILES[0]}" > "$SAVE"
+        set_all performance ||
+            { echo "cpu-epp: no write access (udev rule 91-cpu-epp.rules, group gamemode)" >&2; exit 1; }
+        ;;
+    restore)
+        [[ -s $SAVE ]] || exit 0
+        set_all "$(cat "$SAVE")" && rm -f "$SAVE"
+        ;;
+    *)
+        echo "usage: cpu-epp performance|restore" >&2
+        exit 2
+        ;;
+esac

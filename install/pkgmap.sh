@@ -96,6 +96,7 @@ bluez                     | bluez bluez-utils          | =                      
 libspa-bluetooth          | -                          | libspa-0.2-bluetooth           | ~      | -                                   | pipewire-spa-bluez
 brightnessctl             | =                          | =                              | ~      | =                                   | =
 ddcutil                   | =                          | =                              | ~      | =                                   | =
+gamemode                  | =                          | =                              | ~      | =                                   | =
 neovim                    | =                          | @bin:neovim                    | =      | =                                   | =
 gcc                       | =                          | =                              | ~      | =                                   | gcc musl-dev
 make                      | =                          | =                              | ~      | =                                   | =

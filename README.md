@@ -360,7 +360,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Bluetooth** | `bluez libspa-bluetooth` | enables the Bluetooth service |
 | **Laptop** | `brightnessctl` | udev rule for the backlight, your user in the group `video` |
 | **Monitor brightness** (on without a backlight: desktop PCs) | `ddcutil` | loads `i2c-dev` now and at every boot: the brightness keys and capsule set external monitors over DDC/CI |
-| **Games** | | `vm.max_map_count = 1048576` and, without systemd, 524288 open files per process (`/etc/sysctl.d/80-games.conf`, `/etc/security/limits.d/20-nofile.conf`): DayZ, Fallout 4 and others crash under Proton with the defaults |
+| **Games** | `gamemode` | `vm.max_map_count = 1048576` and, without systemd, 524288 open files per process (`/etc/sysctl.d/80-games.conf`, `/etc/security/limits.d/20-nofile.conf`): DayZ, Fallout 4 and others crash under Proton with the defaults. GameMode for every Steam game (`vrr-game watch` registers it): the CPU's energy preference at `performance` while a game runs and back afterwards (`cpu-epp`, udev rule `91-cpu-epp.rules`, your user in the group `gamemode`) |
 | **Neovim** | `neovim git gcc make tree-sitter-cli ripgrep fd curl unzip nodejs openjdk21` | installs the plugins of `lazy-lock.json` |
 | **Firefox** | `firefox noto-fonts-emoji` | puts the look into your profile |
 | **Mail** | `neomutt` | sources the theme in your muttrc |

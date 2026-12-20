@@ -4,13 +4,13 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits gamemode alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
     [kms]="NVIDIA for Wayland"
-    [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"
+    [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
     [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start on login"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -409,6 +409,36 @@ run_gamelimits() {
     if nofile_needed && ! same_file "$DOTFILES/config/limits/20-nofile.conf" "$GAMES_LIMITS"; then
         as_root install -D -m644 "$DOTFILES/config/limits/20-nofile.conf" "$GAMES_LIMITS" || return 1
         say "installed $GAMES_LIMITS (open files: 524288 from the next login)"
+        need_reboot
+    fi
+    return 0
+}
+
+# ── GameMode (games) ──────────────────────────────────────────────────────────────
+
+EPP_RULE=$SYSROOT/etc/udev/rules.d/91-cpu-epp.rules
+
+plan_gamemode() {
+    PLAN=()
+    same_file "$DOTFILES/config/udev/91-cpu-epp.rules" "$EPP_RULE" ||
+        PLAN+=("udev rule $EPP_RULE: the group gamemode may set the CPU's energy preference")
+    in_group gamemode || PLAN+=("add $USER_NAME to the group gamemode")
+    (( ${#PLAN[@]} ))
+}
+
+run_gamemode() {
+    local src=$DOTFILES/config/udev/91-cpu-epp.rules
+    if ! same_file "$src" "$EPP_RULE"; then
+        as_root install -D -m644 "$src" "$EPP_RULE" || return 1
+        say "installed $EPP_RULE"
+        as_root udevadm control --reload-rules 2>&1
+        as_root udevadm trigger --subsystem-match=cpu --action=add 2>&1
+    fi
+    if ! in_group gamemode; then
+        # the package creates the group (Arch, Debian and Fedora too)
+        getent group gamemode >/dev/null || as_root groupadd -r gamemode || return 1
+        as_root usermod -aG gamemode "$USER_NAME" || return 1
+        say "added $USER_NAME to the group gamemode"
         need_reboot
     fi
     return 0

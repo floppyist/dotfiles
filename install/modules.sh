@@ -77,8 +77,12 @@ M_TITLE[games]="Games"
 M_DESC[games]="Two kernel limits that games under Proton run into: vm.max_map_count 1048576 (DayZ, \
 Star Citizen or Hogwarts Legacy crash while loading with the default 65530) and 524288 open files per \
 process (Fallout 4 with its add-ons crashes at 4096; systemd distributions have that already). Set \
-now and at every boot; neither reserves anything. SteamOS, Fedora and Arch ship the same values."
-M_STEPS[games]="gamelimits"
+now and at every boot; neither reserves anything. SteamOS, Fedora and Arch ship the same values. \
+And GameMode for every Steam game (vrr-game registers it, no launch option): the CPU's energy \
+preference at performance while a game runs, back to the value before afterwards (a udev rule lets \
+the group gamemode set it; your user in that group)."
+M_PKGS[games]="gamemode"
+M_STEPS[games]="gamelimits gamemode"
 
 M_TITLE[neovim]="Neovim"
 M_DESC[neovim]="Neovim with LazyVim and what it builds and runs with: git, gcc, make, tree-sitter, \
