@@ -1,3 +1,6 @@
+# shellcheck shell=bash
+# The prompt's _p_* colors are set by name (_pc NAME VALUE: printf -v), which shellcheck cannot follow
+# shellcheck disable=SC2154
 # ~/.bashrc
 
 # ── Environment (all shells) ─────────────────────────────────────────────────
@@ -15,7 +18,8 @@ export PATH
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 # Editor for git, crontab, ... and for `v` in the shell's normal mode (edit the line in vim)
-export EDITOR="${EDITOR:-nvim}" VISUAL="${VISUAL:-${EDITOR:-nvim}}"
+export EDITOR="${EDITOR:-nvim}"
+export VISUAL="${VISUAL:-$EDITOR}"
 # fzf colors and layout from dotfiles.conf (generated; fzf reads the file on every start)
 [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/fzfrc" ]] &&
     export FZF_DEFAULT_OPTS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/fzfrc"
@@ -267,8 +271,12 @@ alias cb='clip'
 _fzf_prompt() {
     printf -- "--prompt='%s%s %s%s%s '" "$_P_BAR" "$_P_CHEV" "$_P_LABEL" "$1" "$_P_RESET"
 }
+# read by fzf's key bindings, sourced into this shell (not exported: only this shell needs them)
+# shellcheck disable=SC2034
 FZF_CTRL_R_OPTS=$(_fzf_prompt history)
+# shellcheck disable=SC2034
 FZF_CTRL_T_OPTS=$(_fzf_prompt files)
+# shellcheck disable=SC2034
 FZF_ALT_C_OPTS=$(_fzf_prompt cd)
 unset -f _fzf_prompt
 # Each distribution keeps them somewhere else; fzf 0.48 and newer prints them itself

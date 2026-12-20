@@ -1160,7 +1160,8 @@ run_fixes() {
 KERNELFORGE=$DOTFILES/kernelforge/bin/kernelforge
 
 plan_kernel() {
-    local r=$(uname -r)
+    local r
+    r=$(uname -r)
     r=${r%%[!0-9.]*}; r=${r%.}
     PLAN=("${KERNEL_VERSION:+Linux $KERNEL_VERSION}${KERNEL_VERSION:-The newest Linux ${r%.*}.x, like the running kernel} from kernel.org, signature checked")
     PLAN+=("only the modules loaded now (localmodconfig), built as $USER_NAME (10 to 40 minutes, 8 GB)")

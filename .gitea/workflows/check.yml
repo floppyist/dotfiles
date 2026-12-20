@@ -1,0 +1,26 @@
+# Checks every push and pull request: ShellCheck, bash -n, pyflakes, the JSON configs and
+# `dotfiles check` (tests/lint.sh: the same checks run locally). Needs a Gitea Actions runner
+# with the label ubuntu-latest (act_runner's default).
+name: check
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # pinned: a new ShellCheck can bring new warnings; raise these on purpose
+      - name: tools
+        run: pip install shellcheck-py==0.12.0.1 pyflakes==4.1.0
+
+      - name: lint
+        run: tests/lint.sh

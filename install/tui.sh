@@ -205,7 +205,7 @@ d_kv() {
 # KEY [KEYWIDTH]: the PLAN lines as a list ("!" in front: a warning, "%": muted), the key in
 # front of the first one
 d_plan() {
-    local kw=${2:-0} l c g k first=1 w
+    local kw=${2:-0} l wl c g k first=1 w
     for l in "${PLAN[@]}"; do
         case $l in
             '!'*) l=${l#!}; c=${F[warn]}; g='!' ;;
@@ -214,10 +214,10 @@ d_plan() {
         esac
         wrap "$l" $(( DW - kw - 2 ))
         w=1
-        for l in "${WRAP[@]}"; do
+        for wl in "${WRAP[@]}"; do
             if (( first )); then fit "$1" "$kw"; k=$_F; first=0; else printf -v k '%*s' "$kw" ''; fi
-            if (( w )); then DL+=("${F[subtle]}$k${F[muted]}$g $c$l$N"); w=0
-            else DL+=("${F[subtle]}$k  $c$l$N"); fi
+            if (( w )); then DL+=("${F[subtle]}$k${F[muted]}$g $c$wl$N"); w=0
+            else DL+=("${F[subtle]}$k  $c$wl$N"); fi
         done
     done
 }

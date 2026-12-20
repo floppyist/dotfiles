@@ -1,0 +1,6 @@
+# shellcheck settings for the whole repository (CI: .gitea/workflows/check.yml)
+# Follow `source` lines (# shellcheck source=...) relative to each script
+source-path=SCRIPTDIR
+external-sources=true
+# mkdir -p -m 700 under $XDG_RUNTIME_DIR: the parents exist, the mode is meant for the last one
+disable=SC2174

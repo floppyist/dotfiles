@@ -330,7 +330,7 @@ ddc_store() { now_us; printf '%s %s\n' "$1" "$NOW" > "$RUN/backlight-ddc.value";
 
 # The brightness -> VAL: the stored value while it is fresh, else the first monitor's
 ddc_get() {
-    local v="" t="" a b c try
+    local v="" t="" try
     read -r v t 2>/dev/null < "$RUN/backlight-ddc.value"
     now_us
     if [[ $v =~ ^[0-9]{1,3}$ && $t =~ ^[0-9]{1,18}$ ]] && (( NOW - t < DDC_TTL_US )); then
@@ -340,7 +340,7 @@ ddc_get() {
     for try in cached fresh; do
         ddc_buses "$try" || return 1
         # "VCP 10 C 50 100"
-        read -r a b c v _ < <(ddcutil --bus "${BUSES[0]}" --skip-ddc-checks getvcp 10 --terse 2>/dev/null)
+        read -r _ _ _ v _ < <(ddcutil --bus "${BUSES[0]}" --skip-ddc-checks getvcp 10 --terse 2>/dev/null)
         [[ $v =~ ^[0-9]{1,3}$ ]] && { VAL=$v; ddc_store "$v"; return 0; }
     done
     return 1

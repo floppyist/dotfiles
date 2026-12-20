@@ -1,0 +1,7 @@
+# The installer's files are sourced together by install.sh: variables set in one are used in
+# another, which shellcheck checking one file at a time reports (SC2034 unused, SC2154 not set).
+# "~/..." in the plans is text for the user (SC2088); SC2178 / SC2209 are false positives on
+# PLAN-style arrays and keymap names. (A .shellcheckrc here replaces the one of the repository.)
+source-path=SCRIPTDIR
+external-sources=true
+disable=SC2034,SC2154,SC2088,SC2178,SC2209,SC2174

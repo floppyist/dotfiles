@@ -54,6 +54,8 @@ bar_view() {
     mapfile -t lines 2>/dev/null < "$BAR_DIR/.view"
     for line in "${lines[@]}"; do
         key=${line%% *} rest=${line#"$key"}
+        # (BAR_LONG: read by bar-sys, the clock)
+        # shellcheck disable=SC2034
         case $key in
             hidden) [[ " $rest " == *" $BAR_NAME "* ]] && BAR_HIDDEN=1 ;;
             lead)   [[ " $rest " == *" $BAR_NAME "* ]] && BAR_LEAD=1 ;;

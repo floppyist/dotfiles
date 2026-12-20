@@ -21,6 +21,7 @@ volume_read() {
     out=$(LC_ALL=C pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null)
     read -r -u "$fd" mute
     exec {fd}<&-
+    # shellcheck disable=SC2034  # read by the scripts that source this
     [[ $mute == *yes* ]] && MUTE=yes
     for pct in $(grep -o '[0-9]\+%' <<< "$out"); do
         pct=${pct%\%}

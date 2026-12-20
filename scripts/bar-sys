@@ -125,7 +125,7 @@ temp_text() {   # CELSIUS WARN
 
 # the GPU's load (%) or temperature (°C), every 2 s -> VALUE; FIELD: load or temp
 gpu_loop() {
-    local field=$1 load temp raw dev hw q
+    local field=$1 raw dev hw q
     case $DF_GPU_SOURCE in
         nvidia)
             command -v nvidia-smi >/dev/null || { bar_show ""; exec sleep infinity; }

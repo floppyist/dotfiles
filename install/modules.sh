@@ -204,11 +204,14 @@ mod_pkgs() {
         fi
         return
     fi
-    # shellcheck disable=SC2206
     local -; set -f
+    # (split on purpose: package lists, globbing off)
+    # shellcheck disable=SC2206
     MP=(${M_PKGS[$1]-})
     if [[ $1 == core ]]; then
+        # shellcheck disable=SC2206
         [[ $SESSION != wayland ]] && MP+=($M_PKGS_X11)
+        # shellcheck disable=SC2206
         [[ $SESSION != x11 ]] && MP+=($M_PKGS_WAYLAND)
     fi
     # tools Void has in its base system (procps, util-linux, ...)
