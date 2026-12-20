@@ -48,6 +48,11 @@ fi
 command -v picom >/dev/null || exit 0
 pgrep -u "$UID" -x picom >/dev/null && exit 0
 
+# NVIDIA: no variable refresh rate (G-SYNC) for picom itself. Its fullscreen output window would
+# count as a fullscreen game, the monitor's refresh would follow picom's frames: the desktop drops
+# below 120 Hz. Games still get it (they bypass picom, unredir-if-possible).
+export __GL_GSYNC_ALLOWED=0 __GL_VRR_ALLOWED=0
+
 # -b: picom forks once the backend is up, so a backend that cannot start is the exit status
 case $DF_COMPOSITOR in
     glx|egl|xrender) exec picom -b --backend "$DF_COMPOSITOR" ;;

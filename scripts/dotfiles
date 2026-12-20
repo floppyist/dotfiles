@@ -107,6 +107,7 @@ SCHEMA = {
     "screenshot_dir": ("path", "auto"),
     "display_key": ("choice", "display", ["display", "bluetooth", "none"]),
     "compositor": ("choice", "auto", ["auto", "glx", "egl", "xrender", "off"]),
+    "vrr": ("choice", "auto", ["auto", "on", "game"]),
     "bar_hide": ("modules", ""),
     "temperature_sensor": ("device", "auto"),
     "backlight": ("device", "auto"),
@@ -389,15 +390,19 @@ def temp_sensor(choice):
 def backlight_device(choice):
     """The backlight to drive (name in /sys/class/backlight), "" without one. auto prefers the
     firmware interface, then platform, then raw (the order desktops use: on hybrid graphics the
-    raw one of the other GPU often does nothing)."""
+    raw one of the other GPU often does nothing). Without one: "ddc", external monitors over
+    DDC/CI, when ddcutil and the i2c-dev module are there (desktops)."""
     if choice == "none":
         return ""
+    ddc = "ddc" if shutil.which("ddcutil") and glob.glob("/dev/i2c-*") else ""
+    if choice == "ddc":
+        return ddc
     devs = {os.path.basename(d): read_line(os.path.join(d, "type"))
             for d in glob.glob(os.path.join(SYS, "class", "backlight", "*"))}
     if choice != "auto":
         return choice if choice in devs else ""
     rank = {"firmware": 0, "platform": 1, "raw": 2}
-    return min(devs, key=lambda n: (rank.get(devs[n], 3), n)) if devs else ""
+    return min(devs, key=lambda n: (rank.get(devs[n], 3), n)) if devs else ddc
 
 
 def pictures_dir():

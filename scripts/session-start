@@ -41,6 +41,19 @@ systemd_user() {
 }
 
 if command -v pipewire >/dev/null && ! systemd_user pipewire.socket && ! systemd_user pipewire.service; then
+    # Left over from an earlier session: setsid keeps them alive after logout, but elogind
+    # empties the runtime directory when the last session ends, sockets included. Running
+    # without their sockets nobody can reach them: stop them, they start again below.
+    rt=${XDG_RUNTIME_DIR:-/nonexistent}
+    if { running pipewire && [[ ! -S $rt/pipewire-0 ]]; } ||
+       { running pipewire-pulse && [[ ! -S $rt/pulse/native ]]; }; then
+        pkill -u "$UID" -x 'pipewire|pipewire-pulse|wireplumber'
+        for _ in {1..20}; do
+            running pipewire || running pipewire-pulse || running wireplumber || break
+            sleep 0.1
+        done
+        pkill -KILL -u "$UID" -x 'pipewire|pipewire-pulse|wireplumber' 2>/dev/null
+    fi
     if ! running pipewire; then
         setsid -f pipewire >/dev/null 2>&1
         # the others connect to its socket; some setups let pipewire start them itself

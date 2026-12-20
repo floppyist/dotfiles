@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Variable refresh rate (G-SYNC / FreeSync) only while a game runs (dotfiles.conf `vrr = game`).
+# With VRR on all the time, NVIDIA holds the monitor's refresh back when only the pointer moves:
+# the desktop feels like 60 Hz. And GameMode (gamemoded, when installed) for every Steam game:
+# CPU governor "performance", higher priority, while it runs; no launch option needed.
+#
+# Usage: vrr-game watch            i3 starts this once: VRR on while a Steam game runs (every
+#                                  Steam game has a `reaper SteamLaunch AppId=...` process,
+#                                  native and Proton alike), off after the last one; each new
+#                                  Steam game is registered with GameMode
+#        vrr-game COMMAND [ARGS]   runs a game that does not come from Steam (Lutris, Heroic, ...)
+#                                  with VRR on; in Steam not needed
+#
+# Any other `vrr` value: watch does nothing, a COMMAND just runs. The monitor goes dark for a
+# moment when VRR changes (a mode set). Several games at once: VRR goes off after the last one.
+set -u
+
+HERE=$(dirname "$(readlink -f "$0")")
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles.conf
+DIR=${XDG_RUNTIME_DIR:-/tmp/vrr-game-$UID}/vrr-game
+LOCK=$DIR/.lock
+POLL=2      # seconds between two looks for Steam games
+
+vrr_mode() {
+    sed -n 's/^[[:space:]]*vrr[[:space:]]*=[[:space:]]*\([a-z]*\).*/\1/p' "$CONF" 2>/dev/null | tail -n 1
+}
+
+usable() {
+    [[ $(vrr_mode) == game && -n ${DISPLAY-} && -z ${WAYLAND_DISPLAY-} ]] && command -v nvidia-settings >/dev/null
+}
+
+# The running Steam games -> STEAM_PIDS: processes named reaper with the arguments
+# "SteamLaunch AppId=..." (by name and arguments: a mere text search would also find a shell or
+# an editor with these words)
+steam_games() {
+    local p a
+    STEAM_PIDS=()
+    for p in $(pgrep -u "$UID" -x reaper); do
+        a=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+        [[ $a == *" SteamLaunch AppId="* ]] && STEAM_PIDS+=("$p")
+    done
+    (( ${#STEAM_PIDS[@]} ))
+}
+
+# true while a game runs: a Steam game, or another one started through `vrr-game COMMAND`
+# (whose pid file is in $DIR; the files of ended ones are removed)
+game_running() {
+    local f pid found=1
+    steam_games && found=0
+    for f in "$DIR"/*; do
+        pid=${f##*/}
+        [[ $pid =~ ^[0-9]+$ && $pid != "${1:-}" ]] || continue
+        if kill -0 "$pid" 2>/dev/null; then found=0; else rm -f "$f"; fi
+    done
+    return $found
+}
+
+# GameMode for each Steam game once (gamemoded -rPID toggles; it notices itself when the game ends)
+declare -A GM_DONE=()
+gamemode_games() {
+    local p
+    declare -A live=()
+    command -v gamemoded >/dev/null || return 0
+    for p in "${STEAM_PIDS[@]}"; do
+        live[$p]=1
+        [[ -n ${GM_DONE[$p]-} ]] && continue
+        timeout 5 gamemoded -r"$p" >/dev/null 2>&1
+        GM_DONE[$p]=1
+    done
+    for p in "${!GM_DONE[@]}"; do [[ -n ${live[$p]-} ]] || unset "GM_DONE[$p]"; done
+}
+
+watch() {
+    local state="" want
+    # needed for VRR (vrr = game, NVIDIA X11) or for GameMode
+    [[ -n ${DISPLAY-} ]] || exit 0
+    usable || command -v gamemoded >/dev/null || exit 0
+    mkdir -p -m 700 "$DIR" || exit 1
+    # one watcher per session
+    exec 8>>"$DIR/.watch"
+    flock -w 5 8 || exit 0      # (a watcher that is just ending lets go within a poll)
+    while xset q >/dev/null 2>&1; do        # until the X session ends
+        steam_games
+        gamemode_games
+        usable || { sleep "$POLL"; continue; }
+        if [[ $(vrr_mode) == game ]] && game_running; then want=on; else want=off; fi
+        if [[ $want != "$state" ]]; then
+            {
+                flock 9
+                # (at the start "off" is only noted: the session starts without VRR)
+                [[ -n $state || $want == on ]] && "$HERE/displays" vrr "$want"
+            } 9>"$LOCK"
+            state=$want
+        fi
+        sleep "$POLL"
+    done
+}
+
+run() {
+    usable || exec "$@"
+    mkdir -p -m 700 "$DIR" || exec "$@"
+    {
+        flock 9
+        game_running "$$" || "$HERE/displays" vrr on
+        : > "$DIR/$$"
+    } 9>"$LOCK"
+    finish() {
+        {
+            flock 9
+            rm -f "$DIR/$$"
+            game_running "$$" || "$HERE/displays" vrr off
+        } 9>"$LOCK"
+    }
+    trap finish EXIT
+    # in the foreground: the game keeps its stdin and the launcher's signals
+    "$@"
+}
+
+case "${1:-}" in
+    watch) watch ;;
+    "" | -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; [[ -n ${1:-} ]] ;;
+    *) run "$@" ;;
+esac

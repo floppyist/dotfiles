@@ -48,13 +48,23 @@ if [[ -z $DF_BACKLIGHT_DEVICE && ${DF_BACKLIGHT:-auto} == auto ]]; then
             read -r t 2>/dev/null < "$d/type" && [[ $t == "$want" ]] && { DF_BACKLIGHT_DEVICE=${d##*/}; break 2; }
         done
     done
+    # no panel (a desktop): external monitors over DDC/CI
+    [[ -z $DF_BACKLIGHT_DEVICE ]] && command -v ddcutil >/dev/null && compgen -G "/dev/i2c-*" >/dev/null &&
+        DF_BACKLIGHT_DEVICE=ddc
 fi
-SYSFS=$SYS/class/backlight/$DF_BACKLIGHT_DEVICE
-[[ -n $DF_BACKLIGHT_DEVICE && $DF_BACKLIGHT_DEVICE != */* && -d $SYSFS ]] || { echo ""; exit 0; }
+DDC=0
+if [[ $DF_BACKLIGHT_DEVICE == ddc ]]; then
+    command -v ddcutil >/dev/null || { echo ""; exit 0; }
+    # (the DDC part below works in percent)
+    DDC=1 MAX=100 CURR=0
+else
+    SYSFS=$SYS/class/backlight/$DF_BACKLIGHT_DEVICE
+    [[ -n $DF_BACKLIGHT_DEVICE && $DF_BACKLIGHT_DEVICE != */* && -d $SYSFS ]] || { echo ""; exit 0; }
 
-read -r CURR < "$SYSFS/brightness"
-read -r MAX < "$SYSFS/max_brightness"
-[[ $CURR =~ ^[0-9]{1,9}$ && $MAX =~ ^[0-9]{1,9}$ ]] && (( MAX > 0 )) || { echo ""; exit 0; }
+    read -r CURR < "$SYSFS/brightness"
+    read -r MAX < "$SYSFS/max_brightness"
+    [[ $CURR =~ ^[0-9]{1,9}$ && $MAX =~ ^[0-9]{1,9}$ ]] && (( MAX > 0 )) || { echo ""; exit 0; }
+fi
 # the level of the lowest step (0 is off on many devices)
 LOW=$(( (MIN * MAX + 50) / 100 ))
 (( LOW < 1 )) && LOW=1
@@ -288,6 +298,122 @@ press() {
         wait
     fi
 }
+
+# ── External monitors over DDC/CI (ddcutil) ─────────────────────────────────────────
+# VCP feature 0x10 (brightness, 0-100) on every monitor that answers. A command takes about
+# 0.15 s, so the buses and the last value are kept in the runtime directory, the capsule shows
+# the new value at once, and one writer in the background sends only the latest target: a held
+# key does not queue up dozens of writes. No glide and no "off" (an external monitor at 0 % is
+# still on). Monitors whose maximum is not 100 get the percentage as is.
+DDC_TTL_US=10000000     # the monitor's own buttons may have changed it: read again after 10 s
+
+# The I2C bus numbers of the DDC monitors -> BUSES (cached; "fresh": ask ddcutil again)
+ddc_buses() {
+    local f=$RUN/backlight-ddc.buses line ok=0
+    BUSES=()
+    [[ ${1-} != fresh && -s $f ]] && read -ra BUSES < "$f"
+    if (( ! ${#BUSES[@]} )); then
+        # "Display 1" / "   I2C bus:  /dev/i2c-4" ("Invalid display": no DDC)
+        while read -r line; do
+            case $line in
+                Display*) ok=1 ;;
+                Invalid*|Phantom*) ok=0 ;;
+                "I2C bus:"*) (( ok )) && [[ $line =~ /dev/i2c-([0-9]+) ]] && BUSES+=("${BASH_REMATCH[1]}") ;;
+            esac
+        done < <(ddcutil detect --terse 2>/dev/null)
+        echo "${BUSES[*]}" > "$f"
+    fi
+    (( ${#BUSES[@]} ))
+}
+
+ddc_store() { now_us; printf '%s %s\n' "$1" "$NOW" > "$RUN/backlight-ddc.value"; }
+
+# The brightness -> VAL: the stored value while it is fresh, else the first monitor's
+ddc_get() {
+    local v="" t="" a b c try
+    read -r v t 2>/dev/null < "$RUN/backlight-ddc.value"
+    now_us
+    if [[ $v =~ ^[0-9]{1,3}$ && $t =~ ^[0-9]{1,18}$ ]] && (( NOW - t < DDC_TTL_US )); then
+        VAL=$v
+        return 0
+    fi
+    for try in cached fresh; do
+        ddc_buses "$try" || return 1
+        # "VCP 10 C 50 100"
+        read -r a b c v _ < <(ddcutil --bus "${BUSES[0]}" --skip-ddc-checks getvcp 10 --terse 2>/dev/null)
+        [[ $v =~ ^[0-9]{1,3}$ ]] && { VAL=$v; ddc_store "$v"; return 0; }
+    done
+    return 1
+}
+
+# Sends the latest target to all monitors until it stays the same
+ddc_writer() {
+    local tg="" sent=-1 b ok
+    exec 8>>"$RUN/backlight-ddc-write.lock"
+    flock -n 8 || return 0
+    while read -r tg _ 2>/dev/null < "$RUN/backlight-ddc.target" &&
+          [[ $tg =~ ^[0-9]{1,3}$ ]] && (( tg != sent )); do
+        ok=0
+        ddc_buses && for b in "${BUSES[@]}"; do
+            ddcutil --bus "$b" --skip-ddc-checks --noverify setvcp 10 "$tg" >/dev/null 2>&1 && ok=1
+        done
+        # none answered: the monitors changed, look again once
+        (( ok )) || { ddc_buses fresh && for b in "${BUSES[@]}"; do
+            ddcutil --bus "$b" --skip-ddc-checks --noverify setvcp 10 "$tg" >/dev/null 2>&1
+        done; }
+        sent=$tg
+        ddc_store "$tg"
+    done
+    exec 8>&-
+    # a press that came while this writer was ending found the lock taken: go on for it
+    read -r tg _ 2>/dev/null < "$RUN/backlight-ddc.target"
+    [[ $tg =~ ^[0-9]{1,3}$ ]] && (( tg != sent )) && ddc_writer
+    return 0
+}
+
+ddc_press() {
+    local tg="" t="" base p
+    exec 9>>"$RUN/backlight.lock"
+    flock 9
+    # from the target of the last press while it is fresh (it may not be sent yet)
+    read -r tg t 2>/dev/null < "$RUN/backlight-ddc.target"
+    if [[ $tg =~ ^[0-9]{1,3}$ && $t =~ ^[0-9]{1,18}$ ]] && (( T0 - t < 1000000 )); then
+        base=$tg
+    else
+        ddc_get || return 0
+        base=$VAL
+    fi
+    if [[ $1 == up ]]; then
+        p=$(( (base + STEP) / 5 * 5 ))
+        (( p > 100 )) && p=100
+    else
+        p=$(( (base - STEP + 4) / 5 * 5 ))
+        (( p < 0 )) && p=0
+    fi
+    printf '%s %s\n' "$p" "$T0" > "$RUN/backlight-ddc.target"
+    exec 9>&-
+    ddc_writer </dev/null >/dev/null 2>&1 &
+    show "$p"
+}
+
+if (( DDC )); then
+    rm -f "$OFF_FILE"
+    case "${1:-}" in
+        up|down)
+            private_run || exit 1
+            ddc_press "$1"
+            ;;
+        --check)
+            # a monitor change: find the monitors again on the next use
+            private_run && rm -f "$RUN/backlight-ddc.buses" "$RUN/backlight-ddc.value"
+            ;;
+        --restore) ;;
+        *)
+            private_run && ddc_get && echo "$VAL%" || echo ""
+            ;;
+    esac
+    exit 0
+fi
 
 case "${1:-}" in
     up|down)

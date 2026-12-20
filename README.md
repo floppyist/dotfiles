@@ -103,7 +103,7 @@ touchpads) is detected, and every guess can be overridden there.
 | <kbd>Super</kbd> <kbd>v</kbd> | VPN menu |
 | <kbd>Print</kbd> / <kbd>Shift</kbd> <kbd>Print</kbd> | Screenshot / region screenshot (also copied to the clipboard) |
 | Volume keys, microphone key | 5 % per press (never above 100 %), with an on-screen bar; the microphone key mutes or unmutes the microphone |
-| Brightness keys | 5 % per press (at least one step of the device), with an on-screen bar. The brightness glides to the new value; holding the key ramps smoothly and speeds up (5, 10, 15 … 25 % per repeat: laptop firmware repeats these keys only four times a second). Below 5 % the built-in panel goes dark (0 %) while another monitor is on, e.g. when mirroring; with the panel alone it stops at 5 %. Up, unplugging the other monitor or logging in again brings it back |
+| Brightness keys | 5 % per press (at least one step of the device), with an on-screen bar. The brightness glides to the new value; holding the key ramps smoothly and speeds up (5, 10, 15 … 25 % per repeat: laptop firmware repeats these keys only four times a second). Below 5 % the built-in panel goes dark (0 %) while another monitor is on, e.g. when mirroring; with the panel alone it stops at 5 %. Up, unplugging the other monitor or logging in again brings it back. External monitors (no backlight, `ddcutil` installed): over DDC/CI in 5 % steps, without gliding (a DDC command takes 0.15 s) |
 
 **Region screenshot** (<kbd>Shift</kbd> <kbd>Print</kbd>): the screen freezes and dims, a bar at the top shows the
 keys. Drag to take a region (its size is shown next to it), click to take the window under the pointer, <kbd>Return</kbd>
@@ -208,9 +208,16 @@ open shells on their next start (also the new cursor). Idle times and the keyboa
 | Scale | `scale` (`auto` or a number like `1.25`), `auto_dpi`, `firefox_scale` (see [Monitors and scale](#monitors-and-scale)) |
 | Fonts | `font` (a Nerd Font), `font_size_terminal`, `font_size_bar`, `font_size_menu`, `font_size_notify`, `font_size_window` |
 | Layout | `bar_height`, `border_width`, `gaps`, `terminal_opacity`, `terminal_padding_x`, `terminal_padding_y`, `cursor_style` (`light`, `dark`, `accent`), `cursor_size` |
-| Bar | `bar_hide` (capsules to leave out), `temperature_sensor` (`auto`, `none` or a sensor name), `backlight` (`auto`, `none` or a device) |
+| Bar | `bar_hide` (capsules to leave out), `temperature_sensor` (`auto`, `none` or a sensor name), `backlight` (`auto`, `none`, `ddc` for external monitors over DDC/CI, or a device) |
 | Input | `mouse_acceleration` (`flat`, `adaptive`), `mouse_speed`, `touchpad_tap`, `touchpad_natural_scroll`, `touchpad_acceleration`, `touchpad_speed` (`auto` leaves a setting to libinput or your Xorg config), `keyboard_layout` (`auto` = the system's), `display_key` (what the XF86Display key does: `display`, `bluetooth`, `none`) |
-| Behaviour | `terminal`, `wallpaper` (empty: the background color), `screenshot_dir` (`auto`: your pictures folder), `compositor` (`auto`, `glx`, `egl`, `xrender`, `off`), `screensaver_after`, `lock_after`, `display_off_after` |
+| Behaviour | `terminal`, `wallpaper` (empty: the background color), `screenshot_dir` (`auto`: your pictures folder), `compositor` (`auto`, `glx`, `egl`, `xrender`, `off`; NVIDIA: `egl` resizes windows smoothly), `vrr` (`auto`, `on`, `game`: G-SYNC / FreeSync only while a game runs, see below), `screensaver_after`, `lock_after`, `display_off_after` |
+
+**Variable refresh rate** (`vrr`, NVIDIA on X11): `on` switches G-SYNC Compatible on also for Adaptive-Sync /
+FreeSync monitors NVIDIA has not validated. With VRR on all the time the driver holds the refresh back when only the
+pointer moves, so the desktop feels like 60 Hz: `game` switches it on only while a game runs. `vrr-game watch` (started
+by i3) sees every Steam game by itself (its `reaper SteamLaunch` process); a game from elsewhere runs as
+`vrr-game COMMAND`. The monitor goes dark for a moment at the start and the end. picom never gets VRR
+(`__GL_GSYNC_ALLOWED=0`), games bypass it (`unredir-if-possible`).
 
 Other commands: `dotfiles check`, `dotfiles get accent`, `dotfiles list` (also shows what was detected:
 `temperature_path`, `backlight_device`, `bar_modules_right`, ...).
@@ -352,6 +359,8 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Network** | `NetworkManager libnm NetworkManager-openvpn NetworkManager-vpnc network-manager-applet` | Void: replaces dhcpcd and wpa_supplicant, takes their WiFi networks along. Elsewhere: enabled when no other service manages the network, else a note how to switch |
 | **Bluetooth** | `bluez libspa-bluetooth` | enables the Bluetooth service |
 | **Laptop** | `brightnessctl` | udev rule for the backlight, your user in the group `video` |
+| **Monitor brightness** (on without a backlight: desktop PCs) | `ddcutil` | loads `i2c-dev` now and at every boot: the brightness keys and capsule set external monitors over DDC/CI |
+| **Games** | | `vm.max_map_count = 1048576` and, without systemd, 524288 open files per process (`/etc/sysctl.d/80-games.conf`, `/etc/security/limits.d/20-nofile.conf`): DayZ, Fallout 4 and others crash under Proton with the defaults |
 | **Neovim** | `neovim git gcc make tree-sitter-cli ripgrep fd curl unzip nodejs openjdk21` | installs the plugins of `lazy-lock.json` |
 | **Firefox** | `firefox noto-fonts-emoji` | puts the look into your profile |
 | **Mail** | `neomutt` | sources the theme in your muttrc |

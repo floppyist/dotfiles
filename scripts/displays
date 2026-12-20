@@ -11,6 +11,8 @@ usage: displays                 menu: resolution, refresh rate, scale, position,
                                 internal | mirror OUTPUT | extend OUTPUT | external OUTPUT (Super+p)
        displays primary         print the primary monitor (sway: the bar goes there)
        displays connected       print the connected monitors (display-select.sh)
+       displays vrr on|off      variable refresh rate (G-SYNC Compatible) on or off, NVIDIA X11
+                                (vrr-game switches it on while a game runs)
        displays renderer        print the renderer sway needs: vulkan when a monitor has HDR on
                                 (start-sway, dotfiles.conf renderer = auto), else nothing
 
@@ -784,6 +786,111 @@ def apply_layout(lay, outs):
         mirrors(lay)
         return
     xrandr(*xrandr_args(lay, outs), check=True)
+    nvidia_vrr()
+
+
+def metamode_parts(mm):
+    """'DPY-5: 2560x1440_120 @2560x1440 +0+0 {A=1, B=2}, DPY-3: NULL' -> its entries (the commas
+    inside {} do not split)."""
+    parts, depth, cur = [], 0, ""
+    for ch in mm:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+VRR_GAMES = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "vrr-game")
+
+
+def games_running():
+    """True while a game runs: a Steam game (its `reaper SteamLaunch AppId=...` process) or one
+    started through `vrr-game COMMAND` (its pid file in VRR_GAMES, the process alive)."""
+    uid = os.getuid()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + pid).st_uid != uid:
+                continue
+            with open("/proc/%s/comm" % pid) as f:
+                if f.read().strip() != "reaper":
+                    continue
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                if b"\0SteamLaunch\0AppId=" in f.read():
+                    return True
+        except OSError:
+            continue
+    try:
+        names = os.listdir(VRR_GAMES)
+    except OSError:
+        return False
+    for n in names:
+        if n.isdigit():
+            try:
+                os.kill(int(n), 0)
+                return True
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                return True
+    return False
+
+
+def set_vrr(on):
+    """Variable refresh rate (G-SYNC Compatible) on or off for every monitor of the MetaMode, also
+    on monitors NVIDIA has not validated (Adaptive-Sync / FreeSync ones), where the driver leaves
+    it off. X11 with the NVIDIA driver only; the monitor goes dark for a moment when it changes."""
+    if SWAY:
+        return
+    try:
+        r = subprocess.run(["nvidia-settings", "-t", "-q", "CurrentMetaMode"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    cur = r.stdout.strip()
+    if r.returncode or "::" not in cur:
+        return
+    # "id=50, switchable=no, source=nv-control :: DPY-5: 2560x1440_120 @2560x1440 +0+0 {...}"
+    want = "AllowGSYNCCompatible=" + ("On" if on else "Off")
+    parts, changed = [], False
+    for p in metamode_parts(cur.split("::", 1)[1]):
+        if p.split(":", 1)[-1].strip().upper() == "NULL" or want in p:
+            parts.append(p)
+            continue
+        if "AllowGSYNCCompatible=" in p:
+            p = re.sub(r"AllowGSYNCCompatible=\w+", want, p)
+        elif not on:
+            parts.append(p)     # no token: the driver's default, off for these monitors
+            continue
+        else:
+            p = p[:-1].rstrip() + ", %s}" % want if p.endswith("}") else p + " {%s}" % want
+        parts.append(p)
+        changed = True
+    if changed:
+        try:
+            subprocess.run(["nvidia-settings", "--assign", "CurrentMetaMode=" + ", ".join(parts)],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
+def nvidia_vrr():
+    """dotfiles.conf `vrr`: on = always, game = while a game runs (vrr-game) (NVIDIA's VRR holds
+    the monitor's refresh back when only the pointer moves, the desktop feels like 60 Hz), auto =
+    the driver's choice. Every RandR change (xrandr) replaces the MetaMode and with it the
+    setting: so it is set again after each one."""
+    mode = conf_value("vrr")
+    if mode == "on" or (mode == "game" and games_running()):
+        set_vrr(True)
 
 
 # ── saved layouts ──────────────────────────────────────────────────────────────
@@ -871,6 +978,7 @@ def restore(probe=False):
     stale = any(o["active"] and not o["connected"] for o in outs.values())
     tearfree = all(outs[n].get("tearfree") == w for n, w in tearfree_want(lay, outs).items())
     if same(lay, cur) and not stale and tearfree:
+        nvidia_vrr()      # at login nothing else may have to change
         return None
     apply_layout(lay, outs)
     return what
@@ -1569,6 +1677,9 @@ def main(argv):
             if p:
                 print(p)
             return 0 if p else 1
+        if cmd == "vrr" and len(argv) == 3 and argv[2] in ("on", "off"):
+            set_vrr(argv[2] == "on")
+            return 0
         if cmd == "renderer":
             r = renderer()
             if r:

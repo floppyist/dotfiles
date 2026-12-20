@@ -27,6 +27,8 @@ exec --no-startup-id xbanish
 exec --no-startup-id ~/.local/bin/displays watch
 # Mouse and touchpad settings from dotfiles.conf, also for devices plugged in later
 exec --no-startup-id ~/.local/bin/input-setup watch
+# variable refresh rate (G-SYNC) while a game runs (dotfiles.conf vrr = game)
+exec --no-startup-id ~/.local/bin/vrr-game watch
 # exec_always: i3 restart (Alt+Shift+r) brings back a crashed compositor; a running one stays
 # (dotfiles.conf `compositor`: the backend, or off)
 exec_always --no-startup-id ~/.local/bin/compositor

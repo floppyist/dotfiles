@@ -38,6 +38,7 @@ The pixel savers (blackhole planet aurora abyss flyover music) need numpy and lo
 truecolor terminal. 'music' captures the speaker output with parec or pw-record, the track title
 comes from playerctl.
 Environment:
+  NERDSAVER_FPS=N                       frame rate of the animated savers (default: 120)
   NERDSAVER_ECO=1                       halves the frame rate (battery mode)
   NERDSAVER_GLYPHS=safe|katakana|ascii  matrix glyph set (default: safe)
   NERDSAVER_COLORS=24bit|256|16         color depth of the pixel savers (default: auto-detect)
@@ -47,6 +48,19 @@ Environment:
   NERDSAVER_TRANSPARENT=1               pixel savers show the (transparent) terminal background in black areas"""
 
 ECO = os.environ.get("NERDSAVER_ECO") == "1"
+
+
+def env_fps():
+    try:
+        return min(max(int(os.environ.get("NERDSAVER_FPS", "")), 1), 1000)
+    except ValueError:
+        return 120
+
+
+# Frame rate of every animated saver (binclock and blank keep their own). Motion is timed by
+# the frame time (dt), so a higher rate only makes it smoother; a saver that cannot draw that
+# fast simply runs as fast as it can.
+FPS = env_fps()
 
 GREEN, CYAN, YELLOW, RED, MAGENTA, BLUE, WHITE = 1, 2, 3, 4, 5, 6, 7
 BOLD, DIM, REV = curses.A_BOLD, curses.A_DIM, curses.A_REVERSE
@@ -679,7 +693,7 @@ GLYPHS = glyph_set()
 
 
 class Matrix:
-    fps = 15
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -709,7 +723,8 @@ class Matrix:
             if hi <= lo:
                 continue
             g, a = c[3], c[4]
-            if random.random() < 0.5:
+            # a glyph changes 7.5 times a second per column, at any frame rate
+            if random.random() < 7.5 * dt:
                 g[head + random.randrange(lo, hi)] = random.choice(GLYPHS)
             for i in range(lo, hi):
                 try:
@@ -858,7 +873,7 @@ def hms(hours):
 
 
 class SysMon:
-    fps = 8
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -1109,7 +1124,7 @@ class Fractal:
 
     def __init__(s, scr):
         s.scr = scr
-        s.fps = 8 if np is not None else 3
+        s.fps = FPS if np is not None else 3
         s.pal = mkpal(FRAC, CYAN)
         s.t = random.uniform(0, 6)
         s.mode = random.randrange(3)
@@ -1221,7 +1236,7 @@ SYSCALLS = [
 
 
 class BootLog:
-    fps = 20
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -1503,7 +1518,7 @@ def rk4(f, p, dt):
 
 
 class Attractors:
-    fps = 12
+    fps = FPS
     STAY = 32.0
 
     def __init__(s, scr):
@@ -1584,7 +1599,7 @@ GOLDBACH_MAX = 400
 
 
 class Primes:
-    fps = 15
+    fps = FPS
     PHASES = ("sieve", "ulam", "sacks", "polar", "goldbach")
 
     def __init__(s, scr):
@@ -1791,7 +1806,7 @@ class Primes:
 
 
 class Sorter:
-    fps = 20
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2097,7 +2112,7 @@ def xform(R, p):
 
 
 class Dice:
-    fps = 15
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2155,7 +2170,7 @@ class Dice:
 
 
 class Life:
-    fps = 8
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2248,7 +2263,7 @@ class Life:
 
 
 class Ant:
-    fps = 12
+    fps = FPS
     RULES = ("RL", "RLR", "LLRR", "LRRRRRLLR", "RRLLLRLLLRRR", "RLLR", "LRRL", "RRLL", "LLRRRLRLRLLR")
 
     def __init__(s, scr):
@@ -2299,7 +2314,7 @@ class Ant:
 
 
 class Automata:
-    fps = 15
+    fps = FPS
     RULES = (30, 90, 110, 150, 18, 22, 126, 60, 105, 45, 73, 129, 193, 54)
 
     def __init__(s, scr):
@@ -2355,7 +2370,7 @@ class Automata:
 
 
 class Pipes:
-    fps = 15
+    fps = FPS
     CH = {frozenset((0, 2)): "┃", frozenset((1, 3)): "━", frozenset((2, 1)): "┏",
           frozenset((2, 3)): "┓", frozenset((0, 1)): "┗", frozenset((0, 3)): "┛"}
 
@@ -2407,7 +2422,7 @@ class Pipes:
 
 
 class Starfield:
-    fps = 15
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2456,7 +2471,7 @@ class Starfield:
 
 
 class Spiro:
-    fps = 14
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2502,7 +2517,7 @@ class Spiro:
 
 
 class Maze:
-    fps = 20
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2663,7 +2678,7 @@ IFS = {
 
 
 class Ifs:
-    fps = 10
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2736,7 +2751,7 @@ LSYS = [
 
 
 class LSystem:
-    fps = 14
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -2798,7 +2813,7 @@ class LSystem:
 
 
 class Orbits:
-    fps = 15
+    fps = FPS
     G = 1.0
     EPS = 0.03
 
@@ -2939,7 +2954,7 @@ class BinClock:
 
 
 class Warp:
-    fps = 15
+    fps = FPS
     CYCLE = 26.0
 
     def __init__(s, scr):
@@ -3013,7 +3028,7 @@ LCARS_STATUS = ("NOMINAL", "NOMINAL", "NOMINAL", "ONLINE", "STANDBY", "CALIBRATI
 
 class Lcars:
     # LCARS console: framed by elbows and labelled blocks, filled with a random set of live panels
-    fps = 10
+    fps = FPS
     LC = (208, 214, 216, 175, 141, 111, 75, 180)
     KINDS = ("bars", "numbers", "wave", "chart", "lights", "log", "ship", "hist")
 
@@ -3299,7 +3314,7 @@ class Lcars:
     def draw_log(s, p):
         x, y, w, h = s.chrome(p, "SHIP LOG")
         st = p["st"]
-        st["acc"] += 1.0 / s.fps * 2.0
+        st["acc"] += s.dt * 2.0
         while st["acc"] >= 1:
             st["acc"] -= 1
             t = time.localtime()
@@ -3320,7 +3335,7 @@ class Lcars:
         k = min(cv.W / 10.5, (cv.H - 10) / 4.6)
         ox, oy = cv.W / 2 - 5 * k, cv.H / 2 - 2
         st = p["st"]
-        st["t"] += 1.0 / s.fps
+        st["t"] += s.dt
         if st["t"] > 2.0:
             st["t"] = 0.0
             st["sec"] = (st["sec"] + 1) % 4
@@ -3379,11 +3394,13 @@ class Lcars:
     # ------------------------------------------------------------ main
     def step(s, dt):
         s.t += dt
+        s.dt = dt
         s.sd += dt * 0.02
         if time.monotonic() > s.next_layout:
             s.layout()
         for b in s.sblocks:
-            if random.random() < 0.02:
+            # a new code about every 5 s per block
+            if random.random() < 0.2 * dt:
                 b[3] = "%02d-%04d" % (random.randint(1, 99), random.randint(0, 9999))
         s.scr.erase()
         s.draw_frame()
@@ -3392,7 +3409,7 @@ class Lcars:
 
 
 class Sensors:
-    fps = 15
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -3489,7 +3506,7 @@ class Sensors:
 
 
 class WarpCore:
-    fps = 14
+    fps = FPS
     BLUE = (17, 18, 19, 20, 21, 27, 33, 39, 45, 51, 87, 123, 159, 195, 231)
 
     def __init__(s, scr):
@@ -3534,7 +3551,7 @@ class WarpCore:
 
 
 class Transporter:
-    fps = 16
+    fps = FPS
     N = 450
 
     def __init__(s, scr):
@@ -3601,7 +3618,7 @@ BORG_LINES = ("WE ARE THE BORG.",
 
 class Borg:
     # the cube as the Enterprise sees it: greebled hull, targeting scan, hailing message, assimilation readout
-    fps = 12
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -3766,7 +3783,7 @@ class Borg:
 
 
 class Fire:
-    fps = 15
+    fps = FPS
     PALS = (((52, 88, 124, 160, 196, 202, 208, 214, 220, 226, 227, 229, 231), RED),
             ((17, 18, 19, 20, 21, 27, 33, 39, 45, 51, 87, 123, 159, 195, 231), CYAN),
             ((22, 28, 34, 40, 46, 82, 118, 154, 190, 191, 192, 193, 231), GREEN),
@@ -3846,6 +3863,27 @@ class Fire:
         return new
 
     def step(s, dt):
+        # The flames are a cellular automaton: a generation is one move of them. 15 a second at
+        # any frame rate (faster frames draw the newest one; it only changes 15 times a second).
+        s.acc = min(getattr(s, "acc", 1.0) + dt * 15, 3.0)
+        out = None
+        while s.acc >= 1:
+            s.acc -= 1
+            out = s.generation()
+            if out is None:
+                return
+        if out is None:
+            return
+        if np is not None:
+            s.prev = blit_np(s.scr, out, s.prev, s.charr, s.akey, s.uattrs)
+            return
+        scr, prev, chars, attrs = s.scr, s.prev, s.chars, s.attrs
+        for y, row in enumerate(out):
+            if row != prev[y]:
+                prev[y] = row
+                runs(scr, y, 0, row, chars, attrs)
+
+    def generation(s):
         now = time.monotonic()
         W, N = s.w, s.N
         if now > s.windt:
@@ -3863,7 +3901,7 @@ class Fire:
             empty = not s.f.any() if np is not None else not any(s.f)
             if s.level == 0 and (empty or now - s.outt > 8):
                 s.reset()
-                return
+                return None
         fuel = s.fuel
         for _ in range(max(1, W // 12)):
             i = random.randrange(W)
@@ -3871,19 +3909,11 @@ class Fire:
         lvl = s.level
         r = random.getrandbits(W)
         src = [max(0, int(lvl * fuel[x]) - (r >> x & 1)) for x in range(W)]
-        if np is not None:
-            s.prev = blit_np(s.scr, s.spread_np(src), s.prev, s.charr, s.akey, s.uattrs)
-            return
-        rows = s.spread_py(src)
-        scr, prev, chars, attrs = s.scr, s.prev, s.chars, s.attrs
-        for y, row in enumerate(rows):
-            if row != prev[y]:
-                prev[y] = row
-                runs(scr, y, 0, row, chars, attrs)
+        return s.spread_np(src) if np is not None else s.spread_py(src)
 
 
 class Donut:
-    fps = 12
+    fps = FPS
     RAMP = ".,-~:;=!*#$@"
     PALS = (((89, 125, 161, 162, 168, 205, 211, 212, 218, 225), MAGENTA),
             ((94, 130, 136, 172, 178, 214, 220, 221, 222, 229), YELLOW),
@@ -3987,7 +4017,7 @@ class Donut:
 
 
 class Boids:
-    fps = 20
+    fps = FPS
 
     def __init__(s, scr):
         s.scr = scr
@@ -4183,7 +4213,7 @@ def tetro_rots(cells):
 
 
 class Tetris:
-    fps = 30
+    fps = FPS
     WEIGHTS = (-0.510066, 0.760666, -0.35663, -0.184483)
     SCORE = (0, 100, 300, 500, 800)
 
@@ -4390,7 +4420,7 @@ class Tetris:
 
 
 class Ripple:
-    fps = 15
+    fps = FPS
     RAMP = " .:-=+*#%@"
     MODES = ((1.5, 3.0, 1), (6.0, 2.4, 1), (18.0, 1.8, 1), (0.5, 7.0, 2))
     KX, KY, DAMP = 0.5, 0.125, 0.99
@@ -4499,7 +4529,7 @@ class BlackHole:
     # Schwarzschild black hole (G = M = c = 1, horizon at r = 2). Every pixel is a light ray that is traced
     # backwards through curved spacetime once at startup. Per frame only the textures move: the disk
     # rotates differentially (Kepler), the camera orbits the axis, so stars stream around the shadow.
-    fps = 15
+    fps = FPS
     NR, NP = 160, 1024
     SH, SW = 512, 1024
     NAMES = ("GARGANTUA", "SGR A*", "M87*", "CYGNUS X-1", "GAIA BH1", "V404 CYGNI", "PHOENIX A", "MAW-7")
@@ -4755,7 +4785,7 @@ class BlackHole:
 class Planet:
     # procedurally generated worlds: terrain, oceans with sun glint, clouds, city lights on the night side,
     # atmosphere, rings with shadows, moons with eclipses. Every visit is a new planet in a new scene.
-    fps = 15
+    fps = FPS
     PREFIX = ("KEPLER-", "TOI-", "GJ ", "HD ", "WASP-", "KELT-", "LHS ", "ROSS ", "WOLF ", "K2-", "LTT ", "HIP ")
     POETIC = ("VESPERA", "THALASSA", "ASHFALL", "NOCTIS", "ELYSIA", "KHARON", "MERIDIAN", "OBSIDIAN", "SOLACE",
               "TEMPEST", "HALCYON", "CINDER", "AURELIA", "NIFLHEIM")
@@ -4961,7 +4991,6 @@ class Planet:
                 s.L = unit(random.choice((-1, 1)), U(-0.12, 0.1), U(-0.1, 0.15))
             else:
                 s.L = unit(U(-0.8, 0.8), U(0.2, 0.6), U(-0.15, 0.35))
-            s.fps = 12
         s.Rt = rotz(s.roll) @ rotx(s.pitch)
         s.axis = s.Rt[:, 1]
         s.moons = []
@@ -5001,6 +5030,7 @@ class Planet:
     # ------------------------------------------------------------ rendering
     def step(s, dt):
         s.t += dt
+        s.dt = dt
         t, H, W = s.t, s.H, s.W
         f = smooth(0, 60, t)
         R = s.r0 + (s.r1 - s.r0) * f
@@ -5124,7 +5154,7 @@ class Planet:
             perp = v - along[:, None] * L[None, :]
             dist = np.sqrt((perp * perp).sum(1))
             col *= (1 - 0.85 * ((along > 0) * smooth(rm, rm * 0.7, dist)))[:, None]
-        if s.kind in ("terran", "ocean") and random.random() < 0.25:
+        if s.kind in ("terran", "ocean") and random.random() < 3.75 * s.dt:
             dark = np.flatnonzero((day < 0.03) & (c > 0.5) & (Z > 0.3))
             if dark.size:
                 i = int(dark[random.randrange(dark.size)])
@@ -5280,7 +5310,7 @@ class Planet:
 class Aurora:
     # northern lights over a procedurally generated nordic landscape: mountains, pine forest, a lake that
     # mirrors the sky. The aurora goes through a substorm: quiet arc, growth, breakup with a corona, pulsing.
-    fps = 12
+    fps = FPS
     PALETTES = {
         "classic": ((0.12, 1.0, 0.42), (0.75, 0.15, 0.6), (1.0, 0.3, 0.55)),
         "crimson": ((0.35, 0.9, 0.35), (1.0, 0.08, 0.12), (1.0, 0.25, 0.35)),
@@ -5537,7 +5567,7 @@ class Abyss:
     # a dive from the sunlit surface to the bottom of the Challenger Deep: god rays, marine snow in the
     # headlights, bioluminescent jellyfish, comb jellies, a siphonophore, an anglerfish, a giant squid and
     # finally a hydrothermal vent field. Depth gauge and field notes on the side.
-    fps = 15
+    fps = FPS
     TDIVE = 48.0
     ZONES = ((0, "EPIPELAGIC"), (200, "MESOPELAGIC"), (1000, "BATHYPELAGIC"), (4000, "ABYSSOPELAGIC"),
              (6000, "HADOPELAGIC"))
@@ -5942,7 +5972,7 @@ class Flyover:
     # low-altitude flight over a procedural world (voxel space rendering, like Comanche 1992): banked turns
     # through valleys, fog, water reflections, sun glint, a sunset / sunrise passing during the visit and
     # village lights coming on at night.
-    fps = 12
+    fps = FPS
     N = 512
     WORLDS = ("alpine", "alpine", "islands", "islands", "canyon", "arctic", "alien", "volcanic")
 
@@ -6307,7 +6337,7 @@ class Music:
     # reacts to the music that is playing right now: FFT bands with auto gain, beat detection, stereo field.
     # Scenes: hyperspace tunnel, ridgeline history (unknown pleasures), phosphor goniometer, spectrum sun,
     # led analyzer, outrun landscape, neon ribbons, kaleidoscope, beat-driven fireworks.
-    fps = 20
+    fps = FPS
     NB = 48
     SCENES = ("tunnel", "ridges", "scope", "sun", "bars", "terrain", "ribbons", "kaleido", "fireworks")
 
@@ -6418,10 +6448,15 @@ class Music:
         if idle:
             v *= 0.55
         up = v > s.spec
-        s.spec = np.where(up, s.spec + (v - s.spec) * 0.7, s.spec * math.exp(-dt * 5)).astype(np.float32)
-        s.hist.append(s.spec.copy())
+        rise = 1 - 0.3 ** min(dt * 20, 1.0)
+        s.spec = np.where(up, s.spec + (v - s.spec) * rise, s.spec * math.exp(-dt * 5)).astype(np.float32)
         bass = float(p[:6].sum())
-        s.bhist.append(bass)
+        # the waterfall and the beat average hold 20 entries a second, at any frame rate
+        s.hacc = getattr(s, "hacc", 1.0) + dt * 20
+        if s.hacc >= 1:
+            s.hacc = min(s.hacc - 1, 1.0)
+            s.hist.append(s.spec.copy())
+            s.bhist.append(bass)
         avg = sum(s.bhist) / len(s.bhist)
         if bass > avg * 1.45 and s.t - s.lastbeat > 0.28 and (s.quiet == 0 or idle) and len(s.bhist) > 8:
             s.beat = 1.0

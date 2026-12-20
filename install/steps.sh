@@ -4,13 +4,13 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
     [kms]="NVIDIA for Wayland"
-    [backlight]="Backlight"
+    [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
     [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start on login"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -333,6 +333,82 @@ run_backlight() {
     if ! in_group video; then
         as_root usermod -aG video "$USER_NAME" || return 1
         say "added $USER_NAME to the group video"
+        need_reboot
+    fi
+    return 0
+}
+
+# ── Monitor brightness (desktop) ──────────────────────────────────────────────────
+
+# systemd and runit read /etc/modules-load.d; OpenRC (Alpine) its /etc/modules
+I2C_CONF=$SYSROOT/etc/modules-load.d/i2c-dev.conf
+OPENRC_MODULES=$SYSROOT/etc/modules
+
+ddc_persistent() {
+    if [[ $INIT == openrc ]]; then
+        grep -qsxE '[[:space:]]*i2c-dev[[:space:]]*' "$OPENRC_MODULES"
+    else
+        same_file "$DOTFILES/config/modules-load/i2c-dev.conf" "$I2C_CONF"
+    fi
+}
+
+plan_ddc() {
+    PLAN=()
+    if ! ddc_persistent; then
+        if [[ $INIT == openrc ]]; then PLAN+=("load i2c-dev at boot ($OPENRC_MODULES)")
+        else PLAN+=("load i2c-dev at boot ($I2C_CONF)"); fi
+    fi
+    [[ -d /sys/module/i2c_dev ]] || PLAN+=("load i2c-dev now (ddcutil reaches the monitors through /dev/i2c-*)")
+    (( ${#PLAN[@]} ))
+}
+
+run_ddc() {
+    if ! ddc_persistent; then
+        if [[ $INIT == openrc ]]; then
+            as_root sh -c 'echo i2c-dev >> "$1"' sh "$OPENRC_MODULES" || return 1
+            say "i2c-dev added to $OPENRC_MODULES"
+        else
+            as_root install -D -m644 "$DOTFILES/config/modules-load/i2c-dev.conf" "$I2C_CONF" || return 1
+            say "installed $I2C_CONF"
+        fi
+    fi
+    if [[ ! -d /sys/module/i2c_dev ]]; then
+        as_root modprobe i2c-dev 2>&1 || { warn "modprobe i2c-dev failed: works after a reboot"; need_reboot; }
+        # ddcutil's udev rule (uaccess) gives the logged-in user the new /dev/i2c-* devices
+        as_root udevadm trigger --subsystem-match=i2c-dev --action=add 2>&1
+    fi
+    return 0
+}
+
+# ── Game limits (games) ───────────────────────────────────────────────────────────
+
+GAMES_SYSCTL=$SYSROOT/etc/sysctl.d/80-games.conf
+GAMES_LIMITS=$SYSROOT/etc/security/limits.d/20-nofile.conf
+
+# systemd gives every session 524288 open files already (DefaultLimitNOFILE); elsewhere pam_limits
+nofile_needed() {
+    [[ $INIT != systemd ]]
+}
+
+plan_gamelimits() {
+    PLAN=()
+    same_file "$DOTFILES/config/sysctl/80-games.conf" "$GAMES_SYSCTL" ||
+        PLAN+=("vm.max_map_count = 1048576 ($GAMES_SYSCTL), now and at every boot")
+    if nofile_needed && ! same_file "$DOTFILES/config/limits/20-nofile.conf" "$GAMES_LIMITS"; then
+        PLAN+=("524288 open files per process ($GAMES_LIMITS), from the next login")
+    fi
+    (( ${#PLAN[@]} ))
+}
+
+run_gamelimits() {
+    if ! same_file "$DOTFILES/config/sysctl/80-games.conf" "$GAMES_SYSCTL"; then
+        as_root install -D -m644 "$DOTFILES/config/sysctl/80-games.conf" "$GAMES_SYSCTL" || return 1
+        as_root sysctl -q -w vm.max_map_count=1048576 2>&1
+        say "installed $GAMES_SYSCTL (vm.max_map_count = 1048576)"
+    fi
+    if nofile_needed && ! same_file "$DOTFILES/config/limits/20-nofile.conf" "$GAMES_LIMITS"; then
+        as_root install -D -m644 "$DOTFILES/config/limits/20-nofile.conf" "$GAMES_LIMITS" || return 1
+        say "installed $GAMES_LIMITS (open files: 524288 from the next login)"
         need_reboot
     fi
     return 0

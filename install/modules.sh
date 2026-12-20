@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop neovim firefox mail music tools dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games neovim firefox mail music tools dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -64,6 +64,21 @@ M_DESC[laptop]="Brightness keys and capsule: brightnessctl, a udev rule that let
 the backlight, and your user in that group."
 M_PKGS[laptop]="brightnessctl"
 M_STEPS[laptop]="backlight"
+
+M_TITLE[monitor]="Monitor brightness"
+M_DESC[monitor]="The brightness of external monitors over DDC/CI, for a desktop PC without a built-in \
+panel: ddcutil and the kernel module i2c-dev (loaded now and at every boot). The brightness keys, \
+the mouse wheel on the capsule and the on-screen bar then work as on a laptop. DDC/CI has to be on in \
+the monitor's menu (it usually is)."
+M_PKGS[monitor]="ddcutil"
+M_STEPS[monitor]="ddc"
+
+M_TITLE[games]="Games"
+M_DESC[games]="Two kernel limits that games under Proton run into: vm.max_map_count 1048576 (DayZ, \
+Star Citizen or Hogwarts Legacy crash while loading with the default 65530) and 524288 open files per \
+process (Fallout 4 with its add-ons crashes at 4096; systemd distributions have that already). Set \
+now and at every boot; neither reserves anything. SteamOS, Fedora and Arch ship the same values."
+M_STEPS[games]="gamelimits"
 
 M_TITLE[neovim]="Neovim"
 M_DESC[neovim]="Neovim with LazyVim and what it builds and runs with: git, gcc, make, tree-sitter, \
@@ -276,6 +291,7 @@ mods_default() {
     for m in "${MODULES[@]}"; do SEL[$m]=1; M_OFF[$m]=""; done
     [[ -z $BT_ADAPTER ]] && { SEL[bluetooth]=0; M_OFF[bluetooth]="no adapter"; }
     [[ -z $BACKLIGHT ]]  && { SEL[laptop]=0;    M_OFF[laptop]="no backlight"; }
+    [[ -n $BACKLIGHT ]]  && { SEL[monitor]=0;   M_OFF[monitor]="laptop (has a backlight)"; }
     [[ -n $DM ]]         && { SEL[autostart]=0; M_OFF[autostart]="uses $DM"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"

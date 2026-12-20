@@ -2,6 +2,7 @@
 # Mouse and touchpad settings from dotfiles.conf, set with xinput on every libinput device:
 #   mouse_acceleration  mouse_speed  touchpad_tap  touchpad_natural_scroll
 #   touchpad_acceleration  touchpad_speed            (auto = leave the setting alone)
+# And the keyboard layout (dotfiles.conf `keyboard_layout`), again for keyboards plugged in later.
 # The same as `xinput set-prop <id> "libinput Accel Profile Enabled" 0 1 0` and
 # `xinput set-prop <id> "libinput Accel Speed" 0` by hand, for every device, also for the
 # ones plugged in later. A user setting: no root, no file in /etc/X11.
@@ -56,9 +57,32 @@ set_value() {
 
 flag() { [[ $1 == yes ]] && echo 1 || echo 0; }
 
+# The keyboard layout from dotfiles.conf `keyboard_layout` (de, us,de, de(nodeadkeys); auto: left
+# alone). X gives a keyboard that is added later (a wireless receiver reconnecting after power
+# saving, a monitor's USB hub restarting) the server's default layout, without an Xorg keyboard
+# config that is us: so it is set again whenever an input device appears.
+apply_keyboard() {
+    local layouts="" variants="" k v
+    local -a kb
+    [[ ${DF_KEYBOARD_LAYOUT:-auto} != auto ]] && command -v setxkbmap >/dev/null || return 0
+    IFS=, read -ra kb <<< "$DF_KEYBOARD_LAYOUT"
+    for k in "${kb[@]}"; do
+        case "$k" in
+            *"("*")") layouts+="${k%%(*},"; v=${k#*(}; variants+="${v%)}," ;;
+            *)        layouts+="$k,"; variants+="," ;;
+        esac
+    done
+    if [[ "$variants" == *[a-z]* ]]; then
+        setxkbmap "${layouts%,}" -variant "${variants%,}"
+    else
+        setxkbmap "${layouts%,}"
+    fi
+}
+
 apply_all() {
     local id props
     load_theme
+    apply_keyboard 2>/dev/null
     for id in $(xinput list --id-only 2>/dev/null); do
         [[ $id =~ ^[0-9]+$ ]] || continue
         props=$(xinput list-props "$id" 2>/dev/null) || continue
