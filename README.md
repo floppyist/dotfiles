@@ -138,13 +138,23 @@ used profile). Click the IP address to copy it, the music to play/pause (right-c
 full date; click the volume to mute it, right-click it for `pulsemixer`. The mouse wheel on the volume or the
 brightness changes it (5 % per notch, with the on-screen bar).
 
+**System capsule:** CPU load `[temperature]`, GPU load `[temperature]`, memory, fan: each temperature right behind
+the load it belongs to, red from 80 °C (CPU) / 83 °C (GPU); the fan red when it stops. GPU: NVIDIA (proprietary
+driver) or AMD; Intel and nouveau have no load counter, a laptop leaves NVIDIA out (polling would keep a hybrid
+laptop's graphics card awake). Click the GPU for `nvtop` (or `nvidia-smi`).
+
+**Updates:** the number of pending package updates (yellow), hidden while the system is up to date. Checked every
+2 hours without root (xbps, pacman with `pacman-contrib`, dnf, apt and apk as of their last sync); click it to run
+the update in a floating terminal, right-click to count again.
+
 Capsules without their hardware hide themselves: no WiFi adapter, Bluetooth adapter, backlight, battery, sound
-output or temperature sensor, no capsule. `bar_hide` in `dotfiles.conf` leaves out others; `temperature_sensor` and
-`backlight` pick another sensor or device than the detected one (`dotfiles list` shows what was found).
+output, temperature sensor, GPU or fan sensor, no capsule. `bar_hide` in `dotfiles.conf` leaves out others;
+`temperature_sensor`, `fan_sensor` and `backlight` pick another sensor or device than the detected one
+(`dotfiles list` shows what was found).
 
 **When the bar gets too full** (a long song title, many workspaces, tray icons), Polybar would cut off the
 right end, the clock first. `polybar-fit` measures both halves of the bar and hides capsules until everything
-fits, in this order: CPU/memory/temperature, then volume/brightness, then music. They come back as soon as
+fits, in this order: CPU/GPU/memory/fan, then volume/brightness, then music and updates. They come back as soon as
 there is room again. An empty capsule (the tray without icons) takes no gap.
 
 **Nothing polls.** Every module updates when something changes:
@@ -157,6 +167,8 @@ there is room again. An empty capsule (the tray without icons) takes no gap.
 | Music | `playerctl --follow`: once per second while playing, nothing while paused |
 | WiFi, IP, VPN, Bluetooth, battery | `polybar-watch` with `nmcli monitor`, `ip monitor`, `gdbus monitor` (bluez), `udevadm monitor` (charger, battery); plus a slow fallback refresh |
 | CPU, memory, temperature, clock | sampled inside Polybar (reads `/proc`, starts no programs) |
+| GPU, fan | `bar-sys`: reads `/sys` every 2 s / 5 s; NVIDIA has no file for it: one `nvidia-smi -lms` each for load and temperature that keeps running |
+| Updates | `polybar-watch`: the package manager every 2 hours, and right after an update from the capsule |
 | Overflow (`polybar-fit`) | inotify on the module outputs, i3 IPC events, X events of the tray |
 
 ## WiFi and VPN
@@ -208,7 +220,7 @@ open shells on their next start (also the new cursor). Idle times and the keyboa
 | Scale | `scale` (`auto` or a number like `1.25`), `auto_dpi`, `firefox_scale` (see [Monitors and scale](#monitors-and-scale)) |
 | Fonts | `font` (a Nerd Font), `font_size_terminal`, `font_size_bar`, `font_size_menu`, `font_size_notify`, `font_size_window` |
 | Layout | `bar_height`, `border_width`, `gaps`, `terminal_opacity`, `terminal_padding_x`, `terminal_padding_y`, `cursor_style` (`light`, `dark`, `accent`), `cursor_size` |
-| Bar | `bar_hide` (capsules to leave out), `temperature_sensor` (`auto`, `none` or a sensor name), `backlight` (`auto`, `none`, `ddc` for external monitors over DDC/CI, or a device) |
+| Bar | `bar_hide` (capsules to leave out), `temperature_sensor` (`auto`, `none` or a sensor name), `fan_sensor` (`auto`, `none` or e.g. `nct6797:fan2`), `backlight` (`auto`, `none`, `ddc` for external monitors over DDC/CI, or a device) |
 | Input | `mouse_acceleration` (`flat`, `adaptive`), `mouse_speed`, `touchpad_tap`, `touchpad_natural_scroll`, `touchpad_acceleration`, `touchpad_speed` (`auto` leaves a setting to libinput or your Xorg config), `keyboard_layout` (`auto` = the system's), `display_key` (what the XF86Display key does: `display`, `bluetooth`, `none`) |
 | Behaviour | `terminal`, `wallpaper` (empty: the background color), `screenshot_dir` (`auto`: your pictures folder), `compositor` (`auto`, `glx`, `egl`, `xrender`, `off`; NVIDIA: `egl` resizes windows smoothly), `vrr` (`auto`, `on`, `game`: G-SYNC / FreeSync only while a game runs, see below), `screensaver_after`, `lock_after`, `display_off_after` |
 

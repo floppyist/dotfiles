@@ -60,9 +60,10 @@ tooltip {
 /* ── capsules ─────────────────────────────────────────────────────────────── */
 #custom-music,
 #tray,
+#custom-updates,
 #custom-wlan, #custom-ip, #custom-vpn, #custom-bluetooth,
 #custom-volume, #custom-backlight,
-#custom-cpu, #custom-memory, #custom-temp,
+#custom-cpu, #custom-temp, #custom-gpu, #custom-gputemp, #custom-memory, #custom-fan,
 #custom-battery {
     background: @surface;
     color: @fg;

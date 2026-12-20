@@ -1,14 +1,16 @@
 // waybar  ·  status line on sway, the twin of ~/.config/polybar/config.ini
 //
 // Layout: workspaces on the left, grouped "capsules" on the right
-//         [music] tray [wifi ip vpn bluetooth] [volume brightness] [cpu ram temp] [battery] [clock]
+//         [music] tray [updates] [wifi ip vpn bluetooth] [volume brightness]
+//         [cpu [temp] gpu [temp] ram fan]
+//         [battery] [clock]
 // The modules are the polybar scripts: they print polybar's format, and scripts/lib/bar.sh turns
 // it into waybar's JSON (pango markup) when the parent is waybar. Padding = spaces in "format"
 // (one cell each, like polybar's format-padding); the gap in front of a capsule is the class
 // "lead" (style.css), which polybar-fit gives the first visible module of every capsule.
 //
 // Overflow: polybar-fit (module "custom/fit") measures both halves and hides, in this order,
-// until it fits: cpu/memory/temp, volume/brightness, music (scripts/polybar-fit).
+// until it fits: cpu/gpu/memory/fan, volume/brightness, music/updates (scripts/polybar-fit).
 //
 // launch.sh starts it on the primary monitor of `displays` with a small file that includes this
 // one; the height, the module list, the tray size and the brightness module come from
@@ -21,6 +23,8 @@
 //   wifi, ip, vpn,           polybar-watch: nmcli monitor, ip monitor, gdbus monitor,
 //   bluetooth, battery       udevadm monitor (+ a slow fallback refresh)
 //   cpu, ram, temp, clock    bar-sys: bash loops reading /proc and /sys, no programs started
+//   gpu, gputemp, fan        bar-sys: /sys every 2 / 5 s (NVIDIA: nvidia-smi -lms, one each)
+//   updates                  polybar-watch: the package manager every 2 hours, and after an update
 {
     "include": ["~/.config/dotfiles/waybar.jsonc"],
     "layer": "top",
@@ -84,6 +88,17 @@
         "tooltip": false,
         "on-click": "~/.local/bin/polybar-ip.sh --copy"
     },
+    "custom/updates": {
+        // pending package updates, hidden when there are none (or offline). Checked every 2 hours;
+        // click: the update in a floating terminal (counted again after it), right click: count now
+        "exec": "exec ~/.local/bin/polybar-watch --slot updates --push updates 7200 ~/.local/bin/polybar-updates.sh --status",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/polybar-updates.sh",
+        "on-click-right": "~/.local/bin/polybar-updates.sh --refresh"
+    },
     "custom/vpn": {
         // active VPN (green, yellow while connecting), a grey shield when profiles exist, else hidden.
         // Click: menu (connect, import, FRITZ!Box, manage). Right click: toggle the last used profile
@@ -140,6 +155,31 @@
     "custom/temp": {
         // the sensor dotfiles.conf `temperature_sensor` picked (the module is left out without one)
         "exec": "exec ~/.local/bin/bar-sys temp",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": "{} ",
+        "tooltip": false
+    },
+    "custom/gpu": {
+        // load of the GPU dotfiles found (NVIDIA, AMD); from 85 % red
+        "exec": "exec ~/.local/bin/bar-sys gpu",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/terminal.sh --float sh -c 'command -v nvtop >/dev/null && exec nvtop; command -v nvidia-smi >/dev/null && exec watch -n 1 nvidia-smi'"
+    },
+    "custom/gputemp": {
+        // the GPU's temperature "[45°C]" right behind custom/gpu; from 83 °C red
+        "exec": "exec ~/.local/bin/bar-sys gputemp",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": "{} ",
+        "tooltip": false
+    },
+    "custom/fan": {
+        // rpm of dotfiles.conf `fan_sensor` (auto: the mainboard fan that turned at login); red at 0
+        "exec": "exec ~/.local/bin/bar-sys fan",
         "return-type": "json",
         "hide-empty-text": true,
         "format": " {} ",

@@ -2,19 +2,25 @@
 # CPU, memory, temperature and the clock for waybar (custom modules, return-type json). Polybar
 # has these built in (internal/cpu, ...); waybar's own modules cannot be hidden by polybar-fit, so
 # these are small loops with the same look: they read /proc and /sys with bash builtins and never
-# start a program, like polybar's modules.
+# start a program, like polybar's modules. GPU and fan have no polybar module: both bars run these.
 #
-# Usage: bar-sys cpu|memory|temp|date
+# Usage: bar-sys cpu|temp|gpu|gputemp|memory|fan|date
 #   cpu      "<oct-cpu>  12%" every 2 s; from 85 % icon and value red
 #   memory   "<fa-memory>  45%" (used = total - available) every 5 s; from 90 % red
-#   temp     "<thermometer> 52°C" from dotfiles.conf `temperature_sensor` every 5 s; from 80 °C red
+#   temp     "[52°C]" behind cpu, from dotfiles.conf `temperature_sensor` every 5 s; from 80 °C red
+#   gpu      "<expansion-card>  12%": GPU load every 2 s; from 85 % red
+#   gputemp  "[45°C]" behind gpu, every 2 s; from 83 °C red
+#            NVIDIA: an nvidia-smi that keeps running (-lms) and prints a line every 2 s (the
+#            driver has no file for either); AMD: gpu_busy_percent and the card's hwmon
+#   fan      "<fan>  1200": rpm of the fan dotfiles.conf `fan_sensor` picked every 5 s; red at 0
+#            (it turned when it was picked at login: stopped means broken or unplugged)
 #   date     "HH:MM", or "Mon 02.12.2026  HH:MM" while the long form is on (a click: polybar-fit
 #            --toggle-date); checked every second, printed only when it changes
 # polybar-fit hides them when the bar would overflow (scripts/lib/bar.sh).
 set -u
 
-DF_AQUA_HI="#8ec07c" DF_PURPLE_HI="#d3869b" DF_ORANGE_HI="#fe8019" DF_RED_HI="#fb4934"
-DF_TEMPERATURE_PATH=""
+DF_AQUA_HI="#8ec07c" DF_PURPLE_HI="#d3869b" DF_RED_HI="#fb4934"
+DF_TEMPERATURE_PATH="" DF_GPU_SOURCE="" DF_FAN_PATH="" DF_GREEN_HI="#b8bb26" DF_BLUE_HI="#83a598"
 # shellcheck source=/dev/null
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
 
@@ -23,8 +29,8 @@ DF_TEMPERATURE_PATH=""
 
 what=${1:-}
 case $what in
-    cpu|memory|temp|date) ;;
-    *) echo "usage: bar-sys cpu|memory|temp|date" >&2; exit 2 ;;
+    cpu|temp|gpu|gputemp|memory|fan|date) ;;
+    *) echo "usage: bar-sys cpu|temp|gpu|gputemp|memory|fan|date" >&2; exit 2 ;;
 esac
 bar_init "$what"
 
@@ -42,8 +48,9 @@ orphaned() {
 exec {SLEEP}<> <(:)
 nap() { read -r -t "$1" -u "$SLEEP" _; }
 
-# oct-cpu U+F4BC, fa-memory U+EFC5 (as bytes: private use glyphs get lost in editors and tools)
-ICON_CPU=$'\xef\x92\xbc' ICON_MEM=$'\xee\xbf\x85'
+# oct-cpu U+F4BC, fa-memory U+EFC5, md-expansion_card U+F08AE, md-fan U+F0210 (as bytes: private
+# use glyphs get lost in editors and tools)
+ICON_CPU=$'\xef\x92\xbc' ICON_MEM=$'\xee\xbf\x85' ICON_GPU=$'\xf3\xb0\xa2\xae' ICON_FAN=$'\xf3\xb0\x88\x90'
 
 # polybar's label-warn: icon and value red
 warn_text() {   # ICON COLOR VALUE WARN
@@ -93,22 +100,86 @@ memory() {
 }
 
 temp() {
-    local raw c i icons=("󱃃 " "󰔏 " "󱃂 ")
+    local raw
     [[ $DF_TEMPERATURE_PATH == /sys/* && -r $DF_TEMPERATURE_PATH ]] || { bar_show ""; exec sleep infinity; }
     while true; do
         raw=""
         read -r raw < "$DF_TEMPERATURE_PATH" 2>/dev/null
         if [[ $raw =~ ^-?[0-9]{1,7}$ ]]; then
-            c=$(( (raw + 500) / 1000 ))
-            # polybar's ramp: base 0 °C to warn 80 °C in three steps
-            i=$(( c * 3 / 80 ))
-            (( i < 0 )) && i=0
-            (( i > 2 )) && i=2
-            if (( c >= 80 )); then
-                printf -v REPLY '%%{F%s}%s%%{F-}%%{F%s}%s°C%%{F-}' "$DF_ORANGE_HI" "${icons[i]}" "$DF_RED_HI" "$c"
-            else
-                printf -v REPLY '%%{F%s}%s%%{F-}%s°C' "$DF_ORANGE_HI" "${icons[i]}" "$c"
-            fi
+            temp_text $(( (raw + 500) / 1000 )) 80
+            bar_show "$REPLY"
+        fi
+        nap 5
+        orphaned && exit 0
+    done
+}
+
+# a temperature behind its load: "[45°C]", red from WARN
+temp_text() {   # CELSIUS WARN
+    if (( $1 >= $2 )); then
+        printf -v REPLY '%%{F%s}[%s°C]%%{F-}' "$DF_RED_HI" "$1"
+    else
+        printf -v REPLY '[%s°C]' "$1"
+    fi
+}
+
+# the GPU's load (%) or temperature (°C), every 2 s -> VALUE; FIELD: load or temp
+gpu_loop() {
+    local field=$1 load temp raw dev hw q
+    case $DF_GPU_SOURCE in
+        nvidia)
+            command -v nvidia-smi >/dev/null || { bar_show ""; exec sleep infinity; }
+            [[ $field == load ]] && q=utilization.gpu || q=temperature.gpu
+            while true; do
+                # "12" / "45.06" every 2 s (newer drivers give decimals); ends with the bar
+                # (SIGPIPE) or when the driver goes away
+                while read -r raw; do
+                    raw=${raw%%.*}
+                    [[ $raw =~ ^[0-9]{1,3}$ ]] && gpu_show "$field" "$raw"
+                    orphaned && exit 0
+                done < <(exec nvidia-smi --query-gpu="$q" --format=csv,noheader,nounits -i 0 -lms 2000 2>/dev/null)
+                orphaned && exit 0
+                nap 10      # (the driver restarted, or nvidia-smi failed once)
+            done
+            ;;
+        amd:/sys/*)
+            dev=${DF_GPU_SOURCE#amd:}
+            hw=""
+            for hw in "$dev"/hwmon/hwmon*/temp1_input; do break; done
+            while true; do
+                raw=""
+                if [[ $field == load ]]; then
+                    read -r raw < "$dev/gpu_busy_percent" 2>/dev/null
+                else
+                    read -r raw < "$hw" 2>/dev/null
+                    [[ $raw =~ ^[0-9]{1,7}$ ]] && raw=$(( (raw + 500) / 1000 ))
+                fi
+                [[ $raw =~ ^[0-9]{1,3}$ ]] && gpu_show "$field" "$raw"
+                nap 2
+                orphaned && exit 0
+            done
+            ;;
+        *) bar_show ""; exec sleep infinity ;;
+    esac
+}
+
+gpu_show() {    # load|temp VALUE
+    if [[ $1 == load ]]; then
+        warn_text "$ICON_GPU  " "$DF_GREEN_HI" "$2%" $(( $2 >= 85 ))
+    else
+        temp_text "$2" 83
+    fi
+    bar_show "$REPLY"
+}
+
+fan() {
+    local rpm
+    [[ $DF_FAN_PATH == /sys/* && -r $DF_FAN_PATH ]] || { bar_show ""; exec sleep infinity; }
+    while true; do
+        rpm=""
+        read -r rpm < "$DF_FAN_PATH" 2>/dev/null
+        if [[ $rpm =~ ^[0-9]{1,6}$ ]]; then
+            warn_text "$ICON_FAN  " "$DF_BLUE_HI" "$rpm" $(( rpm == 0 ))
             bar_show "$REPLY"
         fi
         nap 5
@@ -144,5 +215,8 @@ case $what in
     cpu) cpu ;;
     memory) memory ;;
     temp) temp ;;
+    gpu) gpu_loop load ;;
+    gputemp) gpu_loop temp ;;
+    fan) fan ;;
     date) date_loop ;;
 esac

@@ -63,10 +63,10 @@ YES_NO = ["yes", "no"]
 
 # The right half of the bar (polybar modules-right). Capsules start with a gap module;
 # `bar_hide` and missing hardware take modules out, a capsule left empty loses its gap.
-BAR_RIGHT = ("fit music gap-tray tray gap-net wlan ip vpn bluetooth gap-audio volume backlight "
-             "gap-sys cpu memory temp gap-bat battery gap-date date date-long").split()
-BAR_OPTIONAL = ["music", "tray", "wlan", "ip", "vpn", "bluetooth", "volume", "backlight", "cpu",
-                "memory", "temp", "battery"]
+BAR_RIGHT = ("fit music gap-tray tray gap-upd updates gap-net wlan ip vpn bluetooth gap-audio volume "
+             "backlight gap-sys cpu temp gpu gputemp memory fan gap-bat battery gap-date date date-long").split()
+BAR_OPTIONAL = ["music", "tray", "updates", "wlan", "ip", "vpn", "bluetooth", "volume", "backlight",
+                "cpu", "temp", "gpu", "gputemp", "memory", "fan", "battery"]
 # temperature_sensor = auto: the first of these hwmon drivers / thermal zone types
 TEMP_SENSORS = ["k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal", "soc_thermal",
                 "x86_pkg_temp", "acpitz"]
@@ -110,6 +110,7 @@ SCHEMA = {
     "vrr": ("choice", "auto", ["auto", "on", "game"]),
     "bar_hide": ("modules", ""),
     "temperature_sensor": ("device", "auto"),
+    "fan_sensor": ("device", "auto"),
     "backlight": ("device", "auto"),
     "mouse_acceleration": ("choice", "flat", ["auto", "flat", "adaptive"]),
     "mouse_speed": ("signed", "0", -1.0, 1.0),
@@ -419,13 +420,61 @@ def pictures_dir():
     return os.path.join(HOME, "Pictures")
 
 
-def bar_modules(c, temp, backlight):
+def gpu_source():
+    """The GPU of the bar's gpu and gputemp modules (load, temperature): "nvidia" (the proprietary driver,
+    read by nvidia-smi), "amd:<device dir>" (amdgpu: gpu_busy_percent and its hwmon), "" without
+    one (Intel and nouveau have no load counter). Not NVIDIA on a laptop (a battery): polling
+    nvidia-smi would keep the graphics card of a hybrid laptop awake."""
+    if shutil.which("nvidia-smi") and os.path.isdir("/proc/driver/nvidia") and \
+            not glob.glob(os.path.join(SYS, "class", "power_supply", "BAT*")):
+        return "nvidia"
+    for f in sorted(glob.glob(os.path.join(SYS, "class", "drm", "card*", "device", "gpu_busy_percent"))):
+        p = os.path.realpath(os.path.dirname(f))
+        if SYSPATH_RE.fullmatch(p):
+            return "amd:" + p
+    return ""
+
+
+# the fans of graphics cards: not the system fan of the bar (their load is the gpu capsule's)
+GPU_HWMON = ("amdgpu", "radeon", "nouveau")
+
+
+def fan_sensor(choice):
+    """The fan file (rpm) of the bar's fan capsule, "" without one. auto: the first fan that turns
+    (fanN_input above 0) of the mainboard's sensor chip, not a graphics card's; else
+    "<hwmon name>:fanN" from dotfiles.conf, e.g. nct6797:fan2. Like the temperature, the path
+    holds the hwmon number: .xinitrc applies at every login."""
+    if choice == "none":
+        return ""
+    for d in sorted(glob.glob(os.path.join(SYS, "class", "hwmon", "hwmon*")), key=numbered):
+        name = read_line(os.path.join(d, "name"))
+        if choice == "auto" and name in GPU_HWMON:
+            continue
+        fans = glob.glob(os.path.join(d, "fan*_input"))
+        for f in sorted(fans, key=lambda f: int(re.search(r"fan([0-9]+)_input$", f).group(1))):
+            fan = os.path.basename(f)[:-len("_input")]
+            if choice == "auto":
+                rpm = read_line(f)
+                if not rpm.isdigit() or int(rpm) == 0:
+                    continue
+            elif choice != "%s:%s" % (name, fan):
+                continue
+            p = os.path.realpath(f)
+            return p if SYSPATH_RE.fullmatch(p) else ""
+    return ""
+
+
+def bar_modules(c, temp, backlight, gpu="", fan=""):
     """polybar modules-right without the hidden modules and the gaps of empty capsules."""
     drop = set(c["bar_hide"].split())
     if not temp:
         drop.add("temp")
     if not backlight:
         drop.add("backlight")
+    if not gpu:
+        drop.update(("gpu", "gputemp"))
+    if not fan:
+        drop.add("fan")
     out, gap, mods = [], None, []
 
     def flush():
@@ -455,7 +504,9 @@ SWAY_DISPLAY_KEY = {
 WAYBAR_MODULE = {"fit": "custom/fit", "music": "custom/music", "tray": "tray", "wlan": "custom/wlan",
                  "ip": "custom/ip", "vpn": "custom/vpn", "bluetooth": "custom/bluetooth",
                  "volume": "custom/volume", "backlight": "custom/backlight", "cpu": "custom/cpu",
-                 "memory": "custom/memory", "temp": "custom/temp", "battery": "custom/battery",
+                 "memory": "custom/memory", "temp": "custom/temp", "gpu": "custom/gpu", "gputemp": "custom/gputemp",
+                 "fan": "custom/fan",
+                 "updates": "custom/updates", "battery": "custom/battery",
                  "date": "custom/date"}
 
 
@@ -563,7 +614,10 @@ def resolve(c):
                            else os.path.expanduser(sd))
     v["temperature_path"] = temp_sensor(c["temperature_sensor"])
     v["backlight_device"] = backlight_device(c["backlight"])
-    v["bar_modules_right"] = bar_modules(c, v["temperature_path"], v["backlight_device"])
+    v["gpu_source"] = gpu_source()
+    v["fan_path"] = fan_sensor(c["fan_sensor"])
+    v["bar_modules_right"] = bar_modules(c, v["temperature_path"], v["backlight_device"], v["gpu_source"],
+                                         v["fan_path"])
     v["display_key_binding"] = DISPLAY_KEY[c["display_key"]]
     # sway (templates/sway.conf): logical px, sway scales each monitor
     v["sway_display_key_binding"] = SWAY_DISPLAY_KEY[c["display_key"]]
