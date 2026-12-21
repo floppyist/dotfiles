@@ -4,13 +4,13 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits gamemode alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits gamemode zram alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
     [kms]="NVIDIA for Wayland"
-    [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"
+    [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
     [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start on login"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -440,6 +440,68 @@ run_gamemode() {
         as_root usermod -aG gamemode "$USER_NAME" || return 1
         say "added $USER_NAME to the group gamemode"
         need_reboot
+    fi
+    return 0
+}
+
+# ── Compressed swap (zram) ────────────────────────────────────────────────────────
+
+ZRAM_SYSCTL=$SYSROOT/etc/sysctl.d/99-zram.conf
+ZRAM_GEN_CONF=$SYSROOT/etc/systemd/zram-generator.conf
+
+# The config of the zram tool of this init system: ZSRC (in the repo) and ZDST
+zram_conf() {
+    ZSRC="" ZDST=""
+    case $INIT in
+        runit)   ZSRC=$DOTFILES/config/zram/zramen.conf;         ZDST=$SV_DIR/zramen/conf ;;
+        systemd) ZSRC=$DOTFILES/config/zram/zram-generator.conf; ZDST=$ZRAM_GEN_CONF ;;
+    esac
+}
+
+plan_zram() {
+    PLAN=()
+    zram_conf
+    if [[ -z $ZSRC ]]; then
+        PLAN=("! no zram setup for $INIT here")
+        return 0
+    fi
+    same_file "$ZSRC" "$ZDST" || PLAN+=("zram: a quarter of the RAM, at most 8 GiB, zstd ($ZDST)")
+    [[ $INIT == runit ]] && ! svc_enabled zramen && PLAN+=("enable the service zramen (now and at every boot)")
+    same_file "$DOTFILES/config/sysctl/99-zram.conf" "$ZRAM_SYSCTL" ||
+        PLAN+=("vm.swappiness = 100, vm.page-cluster = 0 ($ZRAM_SYSCTL)")
+    (( ${#PLAN[@]} ))
+}
+
+run_zram() {
+    local changed=0
+    zram_conf
+    [[ -n $ZSRC ]] || { warn "No zram setup for $INIT"; return 0; }
+    if ! same_file "$ZSRC" "$ZDST"; then
+        as_root install -D -m644 "$ZSRC" "$ZDST" || return 1
+        say "installed $ZDST"
+        changed=1
+    fi
+    case $INIT in
+        runit)
+            if ! svc_enabled zramen; then
+                svc_exists zramen || { warn "Service zramen is not installed"; return 1; }
+                svc_enable zramen || return 1
+                say "enabled zramen"
+            elif (( changed )); then
+                # sets the device up again with the new size (moves what is swapped out back first)
+                as_root sv restart "$RUNSV_DIR/zramen" >/dev/null 2>&1 && say "restarted zramen"
+            fi ;;
+        systemd)
+            if (( changed )); then
+                as_root systemctl daemon-reload 2>&1
+                as_root systemctl restart systemd-zram-setup@zram0.service 2>&1 &&
+                    say "zram0 set up" || { warn "zram0 starts after a reboot"; need_reboot; }
+            fi ;;
+    esac
+    if ! same_file "$DOTFILES/config/sysctl/99-zram.conf" "$ZRAM_SYSCTL"; then
+        as_root install -D -m644 "$DOTFILES/config/sysctl/99-zram.conf" "$ZRAM_SYSCTL" || return 1
+        as_root sysctl -q -p "$ZRAM_SYSCTL" 2>&1
+        say "installed $ZRAM_SYSCTL (vm.swappiness = 100, vm.page-cluster = 0)"
     fi
     return 0
 }

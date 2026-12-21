@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games neovim firefox mail music tools dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -83,6 +83,15 @@ preference at performance while a game runs, back to the value before afterwards
 the group gamemode set it; your user in that group)."
 M_PKGS[games]="gamemode"
 M_STEPS[games]="gamelimits gamemode"
+
+M_TITLE[zram]="Compressed swap"
+M_DESC[zram]="Swap in RAM, compressed (zram, zstd about 3:1): a quarter of the RAM, at most 8 GiB, \
+taking memory only for what is swapped out. When the RAM runs full, rarely used pages go there \
+instead of the system freezing or the kernel killing the biggest program (often the game). Faster \
+than swap on a disk and no wear. On runit zramen, on systemd zram-generator; and two kernel \
+settings for swap in RAM (swappiness 100, no swap readahead). Not on OpenRC."
+M_PKGS[zram]="zramen"
+M_STEPS[zram]="zram"
 
 M_TITLE[neovim]="Neovim"
 M_DESC[neovim]="Neovim with LazyVim and what it builds and runs with: git, gcc, make, tree-sitter, \
@@ -300,6 +309,7 @@ mods_default() {
     [[ -z $BACKLIGHT ]]  && { SEL[laptop]=0;    M_OFF[laptop]="no backlight"; }
     [[ -n $BACKLIGHT ]]  && { SEL[monitor]=0;   M_OFF[monitor]="laptop (has a backlight)"; }
     [[ -n $DM ]]         && { SEL[autostart]=0; M_OFF[autostart]="uses $DM"; }
+    [[ $INIT == openrc ]] && { SEL[zram]=0;     M_OFF[zram]="not on OpenRC"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"
     DUAL_TARGET="" DUAL_DISK="" WIN_ISO=""

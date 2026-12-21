@@ -124,10 +124,10 @@ links_run() {
     LINKS_TODO=0 LINKS_BACKUPS=()
 
     # ~/.config/<name>/<file>. These belong to /etc (the installer copies them): udev rules,
-    # resource limits, kernel modules to load, sysctl settings.
+    # resource limits, kernel modules to load, sysctl settings, the zram setup.
     while IFS= read -r -d '' rel; do
         [[ -f "$DOTFILES/$rel" ]] || continue   # deleted, but not committed yet
-        case $rel in config/udev/* | config/limits/* | config/modules-load/* | config/sysctl/*) continue ;; esac
+        case $rel in config/udev/* | config/limits/* | config/modules-load/* | config/sysctl/* | config/zram/*) continue ;; esac
         link "$DOTFILES/$rel" "$CONFIG/${rel#config/}" || return 1
     done < <(config_files | sort -z)
 
@@ -164,7 +164,7 @@ links_run() {
     # Links to files that were renamed or removed here
     prune "$CONFIG" 1
     for dir in "$DOTFILES"/config/*/; do
-        case $(basename "$dir") in udev | limits | modules-load | sysctl) continue ;; esac
+        case $(basename "$dir") in udev | limits | modules-load | sysctl | zram) continue ;; esac
         prune "$CONFIG/$(basename "$dir")" 10
     done
     prune "$HOME" 1
