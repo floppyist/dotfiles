@@ -306,6 +306,10 @@ press() {
 # key does not queue up dozens of writes. No glide and no "off" (an external monitor at 0 % is
 # still on). Monitors whose maximum is not 100 get the percentage as is.
 DDC_TTL_US=10000000     # the monitor's own buttons may have changed it: read again after 10 s
+# ddcutil waits between the I2C steps as the DDC/CI spec says; half of that is enough for current
+# monitors (20 of 20 write/read cycles right) and takes 0.16 instead of 0.21 s per write, 0.18
+# instead of 0.34 s per read. --skip-ddc-checks: the monitor answered when it was detected.
+DDC_OPTS=(--skip-ddc-checks --sleep-multiplier 0.5)
 
 # The I2C bus numbers of the DDC monitors -> BUSES (cached; "fresh": ask ddcutil again)
 ddc_buses() {
@@ -340,7 +344,7 @@ ddc_get() {
     for try in cached fresh; do
         ddc_buses "$try" || return 1
         # "VCP 10 C 50 100"
-        read -r _ _ _ v _ < <(ddcutil --bus "${BUSES[0]}" --skip-ddc-checks getvcp 10 --terse 2>/dev/null)
+        read -r _ _ _ v _ < <(ddcutil --bus "${BUSES[0]}" "${DDC_OPTS[@]}" getvcp 10 --terse 2>/dev/null)
         [[ $v =~ ^[0-9]{1,3}$ ]] && { VAL=$v; ddc_store "$v"; return 0; }
     done
     return 1
@@ -355,11 +359,11 @@ ddc_writer() {
           [[ $tg =~ ^[0-9]{1,3}$ ]] && (( tg != sent )); do
         ok=0
         ddc_buses && for b in "${BUSES[@]}"; do
-            ddcutil --bus "$b" --skip-ddc-checks --noverify setvcp 10 "$tg" >/dev/null 2>&1 && ok=1
+            ddcutil --bus "$b" "${DDC_OPTS[@]}" --noverify setvcp 10 "$tg" >/dev/null 2>&1 && ok=1
         done
         # none answered: the monitors changed, look again once
         (( ok )) || { ddc_buses fresh && for b in "${BUSES[@]}"; do
-            ddcutil --bus "$b" --skip-ddc-checks --noverify setvcp 10 "$tg" >/dev/null 2>&1
+            ddcutil --bus "$b" "${DDC_OPTS[@]}" --noverify setvcp 10 "$tg" >/dev/null 2>&1
         done; }
         sent=$tg
         ddc_store "$tg"

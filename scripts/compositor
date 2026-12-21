@@ -53,8 +53,15 @@ pgrep -u "$UID" -x picom >/dev/null && exit 0
 # below 120 Hz. Games still get it (they bypass picom, unredir-if-possible).
 export __GL_GSYNC_ALLOWED=0 __GL_VRR_ALLOWED=0
 
+# NVIDIA: no frame pacing. picom schedules each frame from the time the last ones took; when the
+# GPU changes its clocks (a window starts to move or resize), that estimate is off and the first
+# frames hang, and the window flickers while it is resized. (Only a command line option: picom
+# has no config key for it.)
+opts=()
+[[ -d /proc/driver/nvidia ]] && opts+=(--no-frame-pacing)
+
 # -b: picom forks once the backend is up, so a backend that cannot start is the exit status
 case $DF_COMPOSITOR in
-    glx|egl|xrender) exec picom -b --backend "$DF_COMPOSITOR" ;;
-    *) picom -b --backend glx 2>/dev/null || exec picom -b --backend xrender ;;
+    glx|egl|xrender) exec picom -b --backend "$DF_COMPOSITOR" "${opts[@]}" ;;
+    *) picom -b --backend glx "${opts[@]}" 2>/dev/null || exec picom -b --backend xrender "${opts[@]}" ;;
 esac
