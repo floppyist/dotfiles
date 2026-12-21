@@ -1,6 +1,9 @@
 # Checks every push and pull request: ShellCheck, bash -n, pyflakes, the JSON configs and
-# `dotfiles check` (tests/lint.sh: the same checks run locally). Needs a Gitea Actions runner
-# with the label ubuntu-latest (act_runner's default).
+# `dotfiles check` (tests/lint.sh: the same checks run locally).
+#
+# Runs on the runner labelled "pi": gitea-runner in host mode on the Raspberry Pi next to Gitea
+# (Alpine, as the user gitea-runner). Its tools come from Alpine's packages: bash, git, nodejs
+# (for actions/checkout), python3, shellcheck, py3-pyflakes.
 name: check
 
 on:
@@ -10,17 +13,12 @@ on:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: pi
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      # pinned: a new ShellCheck can bring new warnings; raise these on purpose
       - name: tools
-        run: pip install shellcheck-py==0.12.0.1 pyflakes==4.1.0
+        run: shellcheck --version | sed -n 2p; python3 -m pyflakes --version
 
       - name: lint
         run: tests/lint.sh
