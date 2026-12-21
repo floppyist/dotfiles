@@ -53,16 +53,50 @@ bt_status() {
     fi
 }
 
-# Paired devices ("MAC Name"); falls back to a short scan if nothing is known
-list_devices() {
-    local devices
-    devices=$(bluetoothctl devices Paired 2>/dev/null | sed -n 's/^Device //p')
-    if [[ -z "$devices" ]]; then
-        notify "Scanning" "No paired devices, scanning for 5 s…"
-        bluetoothctl --timeout 5 scan on >/dev/null 2>&1
-        devices=$(bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p')
+SCAN_S=8
+SCAN_LABEL="󰍉  scan for new devices…"
+
+# "MAC Name" lines of paired devices
+paired_devices() {
+    bluetoothctl devices Paired 2>/dev/null | sed -n 's/^Device //p'
+}
+
+# "MAC Name" lines of unpaired devices found by a scan. Devices that send no name (bluetoothctl
+# shows the address as the name) are left out: headsets in pairing mode always send theirs.
+scan_devices() {
+    notify "Scanning" "Searching for ${SCAN_S} s: put the device into pairing mode"
+    bluetoothctl --timeout "$SCAN_S" scan on >/dev/null 2>&1
+    bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' \
+        | grep -v -F -f <(paired_devices | cut -d' ' -f1; echo "~~none~~") \
+        | awk '{ name = $0; sub(/^[^ ]+ /, "", name); gsub(/-/, ":", name) } name != $1'
+}
+
+is_paired() { bluetoothctl info "$1" 2>/dev/null | grep -q 'Paired: yes'; }
+
+# Trust, then pair (bond): a paired and trusted device reconnects on its own (e.g. a headset when
+# it is switched on). Trust first: right after pairing a headset connects its audio profiles by
+# itself, and BlueZ asks an agent to allow that for a device it does not trust yet; there is no
+# agent here (no blueman), so it refuses and the headset hangs up.
+pair_device() {
+    local mac=$1 name=$2 _
+    # BlueZ forgets scanned devices 30 s after the scan: look again if the menu took longer
+    if ! bluetoothctl info "$mac" >/dev/null 2>&1; then
+        bluetoothctl --timeout 6 scan on >/dev/null 2>&1
     fi
-    printf '%s\n' "$devices" | sed '/^$/d'
+    notify "Pairing" "$name"
+    # Without an agent (no blueman etc.) BlueZ leaves the controller not pairable, and then it pairs
+    # without bonding: the keys are not stored and the pairing is gone with the first disconnect
+    bluetoothctl pairable on >/dev/null 2>&1
+    bluetoothctl trust "$mac" >/dev/null 2>&1
+    bluetoothctl --agent NoInputNoOutput --timeout 30 pair "$mac" >/dev/null 2>&1
+    for _ in {1..10}; do
+        is_paired "$mac" && break
+        sleep 0.5
+    done
+    if ! is_paired "$mac"; then
+        notify -u critical "Pairing failed" "$name: is it still in pairing mode?"
+        return 1
+    fi
 }
 
 wait_connected() {
@@ -93,10 +127,15 @@ if ! powered; then
     powered || { notify -u critical "Bluetooth is off" "Turn it on with Super+b"; exit 1; }
 fi
 
-mapfile -t DEVICES < <(list_devices)
+mapfile -t DEVICES < <(paired_devices)
+SCANNED=0
 if (( ${#DEVICES[@]} == 0 )); then
-    notify -u critical "No devices found" "See: polybar-bluetooth.sh --debug"
-    exit 1
+    mapfile -t DEVICES < <(scan_devices)
+    SCANNED=1
+    if (( ${#DEVICES[@]} == 0 )); then
+        notify -u critical "No devices found" "Is the device in pairing mode? See: polybar-bluetooth.sh --debug"
+        exit 1
+    fi
 fi
 
 CONNECTED=$(connected_devices | cut -d' ' -f1)
@@ -112,8 +151,26 @@ for line in "${DEVICES[@]}"; do
         LABELS+=("○  $name")
     fi
 done
+(( SCANNED )) || LABELS+=("$SCAN_LABEL")
 
 IDX=$(printf '%s\n' "${LABELS[@]}" | "$ROFI_MENU" "bluetooth" "● connected  ·  select to toggle") || exit 0
+
+if (( IDX == ${#DEVICES[@]} )); then
+    # the scan entry: list what the scan found
+    mapfile -t DEVICES < <(scan_devices)
+    if (( ${#DEVICES[@]} == 0 )); then
+        notify -u critical "No new devices found" "Is the device in pairing mode?"
+        exit 1
+    fi
+    LABELS=()
+    for line in "${DEVICES[@]}"; do
+        name=${line#* }
+        LABELS+=("○  ${name//[[:cntrl:]]/}")
+    done
+    IDX=$(printf '%s\n' "${LABELS[@]}" | "$ROFI_MENU" "bluetooth" "select to pair") || exit 0
+elif (( ${#DEVICES[@]} == 0 )); then
+    exit 0
+fi
 
 line=${DEVICES[$IDX]}
 mac=${line%% *}
@@ -127,6 +184,12 @@ if grep -qxF "$mac" <<< "$CONNECTED"; then
     fi
     exit 0
 fi
+
+if ! is_paired "$mac"; then
+    pair_device "$mac" "$name" || exit 1
+fi
+# paired before this script trusted first: trust now, or its reconnects are refused
+bluetoothctl info "$mac" 2>/dev/null | grep -q 'Trusted: yes' || bluetoothctl trust "$mac" >/dev/null 2>&1
 
 notify "Connecting" "$name"
 bluetoothctl connect "$mac" >/dev/null 2>&1
