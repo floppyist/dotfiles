@@ -1,1 +1,3 @@
-ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod 664 /sys/class/backlight/%k/brightness"
+# TEST=="/bin/chgrp": not in the initramfs (dracut copies this rule there, without chgrp); udev
+# replays the devices after the switch to the system.
+ACTION=="add", SUBSYSTEM=="backlight", TEST=="/bin/chgrp", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod 664 /sys/class/backlight/%k/brightness"

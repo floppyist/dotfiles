@@ -1,3 +1,4 @@
 # The group gamemode may set the CPU's energy performance preference (scripts/cpu-epp, run by
-# GameMode while a game runs)
-ACTION=="add", SUBSYSTEM=="cpu", KERNEL=="cpu[0-9]*", TEST=="cpufreq/energy_performance_preference", RUN+="/bin/chgrp gamemode /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference", RUN+="/bin/chmod g+w /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"
+# GameMode while a game runs). TEST=="/bin/chgrp": not in the initramfs (dracut copies this rule
+# there, without chgrp and the group); udev replays the devices after the switch to the system.
+ACTION=="add", SUBSYSTEM=="cpu", KERNEL=="cpu[0-9]*", TEST=="cpufreq/energy_performance_preference", TEST=="/bin/chgrp", RUN+="/bin/chgrp gamemode /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference", RUN+="/bin/chmod g+w /sys/devices/system/cpu/%k/cpufreq/energy_performance_preference"
