@@ -98,6 +98,10 @@ brightnessctl             | =                          | =                      
 ddcutil                   | =                          | =                              | ~      | =                                   | =
 zramen                    | zram-generator             | systemd-zram-generator         | ~      | zram-generator                      | -
 gamemode                  | =                          | =                              | ~      | =                                   | =
+docker                    | =                          | docker.io                      | ~      | moby-engine                         | =
+docker-compose            | =                          | =                              | ~      | =                                   | docker-cli-compose
+docker-buildx             | =                          | =                              | ~      | =                                   | docker-cli-buildx
+nvidia-container-toolkit  | -                          | -                              | ~      | -                                   | -
 neovim                    | =                          | @bin:neovim                    | =      | =                                   | =
 gcc                       | =                          | =                              | ~      | =                                   | gcc musl-dev
 make                      | =                          | =                              | ~      | =                                   | =

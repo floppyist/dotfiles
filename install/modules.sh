@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools containers dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -33,10 +33,12 @@ M_STEPS[system]="update"
 M_TITLE[graphics]="Graphics drivers"
 M_DESC[graphics]="Mesa for the GPUs of this machine: OpenGL (Alacritty and picom need it), Vulkan and \
 video decoding. mesa-dri covers Intel, AMD, nouveau and virtual machines; only the Vulkan and VA-API \
-drivers depend on the vendor. AMD also gets its Xorg driver (xf86-video-amdgpu, xf86-video-ati for old \
+drivers depend on the vendor. With the proprietary NVIDIA driver on a desktop PC the GPU keeps a \
+minimum clock (about 5 W more): from its lowest power state it ramps up too slowly, moving or \
+resizing a window stutters. AMD also gets its Xorg driver (xf86-video-amdgpu, xf86-video-ati for old \
 cards): with its TearFree a window has the same size on monitors of different sharpness, without \
 tearing."
-M_STEPS[graphics]="swcursor kms"
+M_STEPS[graphics]="swcursor kms nvclock"
 
 M_TITLE[audio]="Audio"
 M_DESC[audio]="PipeWire with WirePlumber and its PulseAudio server (started with the session \
@@ -123,6 +125,15 @@ M_TITLE[tools]="Tools"
 M_DESC[tools]="htop (in Rofi as a floating window) and xdg-utils (opens files and links with the \
 right program)."
 M_PKGS[tools]="htop xdg-utils"
+
+M_TITLE[containers]="Containers"
+M_DESC[containers]="Docker with Compose and Buildx, for programs that come as containers (a local AI \
+with llama.cpp and Open WebUI, for example). The service docker starts with the system, your user \
+goes into the group docker (no sudo for docker; members of that group are as good as root). With \
+the proprietary NVIDIA driver also the NVIDIA Container Toolkit: containers get the GPU \
+(docker run --gpus all, or the CDI name nvidia.com/gpu=all)."
+M_PKGS[containers]="docker docker-compose docker-buildx"
+M_STEPS[containers]="docker"
 
 M_TITLE[dualboot]="Dual boot"
 M_DESC[dualboot]="Experimental. Windows or another Linux next to this system: os-prober looks at the other disks \
@@ -213,6 +224,11 @@ mod_pkgs() {
         fi
         return
     fi
+    if [[ $1 == containers ]]; then
+        MP=(docker docker-compose docker-buildx)
+        nvidia_prop && MP+=(nvidia-container-toolkit)
+        return
+    fi
     local -; set -f
     # (split on purpose: package lists, globbing off)
     # shellcheck disable=SC2206
@@ -288,6 +304,11 @@ session_label() {
         both:x11)     _SL="Both, X11 starts on login" ;;
         both:wayland) _SL="Both, Wayland starts on login" ;;
     esac
+}
+
+# The proprietary NVIDIA driver (Void only: elsewhere the installer sets up nouveau)
+nvidia_prop() {
+    (( GPU_NVIDIA )) && [[ ${NVIDIA_DRIVER:-nouveau} != nouveau ]]
 }
 
 # The proprietary NVIDIA driver with Wayland: sway needs its kernel mode setting

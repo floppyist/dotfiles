@@ -4,12 +4,12 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms pointer backlight ddc gamelimits gamemode zram alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
-    [kms]="NVIDIA for Wayland"
+    [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [docker]=2 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -290,6 +290,52 @@ run_kms() {
     need_reboot
 }
 
+# ── GPU minimum clock (graphics) ──────────────────────────────────────────────────
+
+# The proprietary driver lets an idle GPU drop to its lowest power state (P8, ~200 MHz). From there
+# it ramps up too slowly for a window that is moved or resized: the desktop stutters. At boot the
+# GPU gets a minimum clock (P5, about 5 W more, the fans stay off), up to its maximum as before.
+# Desktop PCs with a GPU of the driver `nvidia` (GTX 16xx, RTX 20xx and newer; older ones cannot
+# lock clocks); runit runs /etc/rc.local at every boot.
+RC_LOCAL=$SYSROOT/etc/rc.local
+NVCLOCK_LINE='nvidia-smi -lgc 1200,$(nvidia-smi --query-gpu=clocks.max.graphics --format=csv,noheader,nounits | head -n 1) >/dev/null 2>&1  # dotfiles: GPU minimum clock (smooth desktop)'
+
+nvclock_wanted() {
+    nvidia_prop && [[ $NVIDIA_DRIVER == nvidia && $INIT == runit && -z $BACKLIGHT ]]
+}
+
+plan_nvclock() {
+    PLAN=()
+    nvclock_wanted || return 1
+    grep -qsxF "$NVCLOCK_LINE" "$RC_LOCAL" && return 1
+    PLAN=("${RC_LOCAL#"$SYSROOT"}: GPU minimum clock 1200 MHz at every boot (no stutter when moving windows; about 5 W)")
+    grep -qs 'nvidia-smi -lgc' "$RC_LOCAL" && PLAN+=("replaces the nvidia-smi -lgc line that is in there")
+    return 0
+}
+
+run_nvclock() {
+    local tmp
+    nvclock_wanted || { say "not needed"; return 0; }
+    grep -qsxF "$NVCLOCK_LINE" "$RC_LOCAL" && { say "${RC_LOCAL#"$SYSROOT"} sets the minimum clock"; return 0; }
+    tmp=$(mktemp) || return 1
+    if [[ -f $RC_LOCAL ]]; then
+        grep -v 'nvidia-smi -lgc' "$RC_LOCAL" > "$tmp"
+    else
+        printf '#!/bin/sh\n' > "$tmp"
+    fi
+    printf '%s\n' "$NVCLOCK_LINE" >> "$tmp"
+    as_root install -D -m755 "$tmp" "$RC_LOCAL" || { rm -f "$tmp"; return 1; }
+    rm -f "$tmp"
+    say "${RC_LOCAL#"$SYSROOT"}: GPU minimum clock at every boot"
+    # now too (the driver may only be loaded after a restart)
+    if as_root sh -c "$NVCLOCK_LINE" && nvidia-smi --query-gpu=clocks.gr --format=csv,noheader >/dev/null 2>&1; then
+        say "GPU minimum clock set"
+    else
+        need_reboot
+    fi
+    return 0
+}
+
 # ── Mouse settings (core) ─────────────────────────────────────────────────────────
 
 # Mouse and touchpad settings come from dotfiles.conf now (scripts/input-setup, as the user). An
@@ -502,6 +548,73 @@ run_zram() {
         as_root install -D -m644 "$DOTFILES/config/sysctl/99-zram.conf" "$ZRAM_SYSCTL" || return 1
         as_root sysctl -q -p "$ZRAM_SYSCTL" 2>&1
         say "installed $ZRAM_SYSCTL (vm.swappiness = 100, vm.page-cluster = 0)"
+    fi
+    return 0
+}
+
+# ── Docker (containers) ───────────────────────────────────────────────────────────
+
+DOCKER_JSON=$SYSROOT/etc/docker/daemon.json
+NVIDIA_CDI=$SYSROOT/etc/cdi/nvidia.yaml
+
+# The CDI description names the driver's files with its version: after a driver update it is
+# made again (`docker run --gpus` works without it, `--device nvidia.com/gpu=all` needs it)
+cdi_current() {
+    local v
+    [[ -s $NVIDIA_CDI ]] || return 1
+    v=$(cat /sys/module/nvidia/version 2>/dev/null) || return 0
+    [[ -z $v ]] || grep -qF "$v" "$NVIDIA_CDI"
+}
+
+plan_docker() {
+    PLAN=()
+    svc_enabled docker || PLAN+=("enable the service docker (now and at every boot)")
+    in_group docker || PLAN+=("add $USER_NAME to the group docker (docker without sudo, from the next login)")
+    if nvidia_prop; then
+        grep -qs '"nvidia"' "$DOCKER_JSON" ||
+            PLAN+=("the NVIDIA runtime in ${DOCKER_JSON#"$SYSROOT"}: containers get the GPU (--gpus all)")
+        cdi_current || PLAN+=("describe the GPU for containers (CDI, ${NVIDIA_CDI#"$SYSROOT"}; again after a driver update)")
+    fi
+    (( ${#PLAN[@]} ))
+}
+
+run_docker() {
+    local restart=0
+    if nvidia_prop; then
+        if ! command -v nvidia-ctk >/dev/null; then
+            warn "nvidia-ctk is missing (package nvidia-container-toolkit): containers get no GPU"
+        else
+            if ! grep -qs '"nvidia"' "$DOCKER_JSON"; then
+                as_root nvidia-ctk runtime configure --runtime=docker 2>&1 || return 1
+                say "NVIDIA runtime in $DOCKER_JSON"
+                restart=1
+            fi
+            if ! cdi_current; then
+                as_root mkdir -p "${NVIDIA_CDI%/*}"
+                if as_root nvidia-ctk cdi generate --output="$NVIDIA_CDI" 2>&1; then
+                    say "wrote $NVIDIA_CDI"
+                else
+                    warn "CDI: the NVIDIA driver is not loaded yet; after a restart: ./install.sh modules containers"
+                fi
+            fi
+        fi
+    fi
+    if ! svc_enabled docker; then
+        svc_exists docker || { warn "Service docker is not installed"; return 1; }
+        svc_enable docker || return 1
+        say "enabled docker"
+    elif (( restart )); then
+        case $INIT in
+            runit)   as_root sv restart "$RUNSV_DIR/docker" >/dev/null 2>&1 ;;
+            systemd) as_root systemctl restart docker.service 2>&1 ;;
+            openrc)  as_root rc-service docker restart 2>&1 ;;
+        esac && say "restarted docker"
+    fi
+    if ! in_group docker; then
+        getent group docker >/dev/null || as_root groupadd -r docker || return 1
+        as_root usermod -aG docker "$USER_NAME" || return 1
+        say "added $USER_NAME to the group docker (from the next login)"
+        need_reboot
     fi
     return 0
 }
