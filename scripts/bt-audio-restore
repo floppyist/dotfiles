@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# Bluetooth headphones back to music quality after the audio server (re)started.
-# Logging out stops PipeWire; while it is gone BlueZ has no audio endpoint and drops the music
-# link (A2DP), the headset stays connected for calls only (HFP: 16 kHz mono). When PipeWire is
-# back nobody connects A2DP again, so everything plays in call quality. For every connected
-# audio device: connect A2DP if it is missing, then switch the card from the headset profile to
-# the best A2DP one, unless a program records from its microphone (a call).
-# Then the headphones become the default output: WirePlumber prefers them by itself, but not over an
-# output chosen explicitly before, and Sunshine leaves such a choice behind after every stream
-# (sound went to the mainboard's digital output while the headphones were connected).
-# session-start runs it in the background after starting WirePlumber.
+# Bluetooth headphones: always music quality and always the output, without any clicks.
+# session-start runs it in the background; it stays for the session, one instance.
+#
+# 1. After the audio server (re)started: logging out stops PipeWire; while it is gone BlueZ has no
+#    audio endpoint and drops the music link (A2DP), the headset stays connected for calls only
+#    (HFP: 16 kHz mono). When PipeWire is back nobody connects A2DP again. So for every connected
+#    audio device: connect A2DP if it is missing, then switch the card from the headset profile
+#    to the best A2DP one, unless a program records from its microphone (a call).
+# 2. Headphones that connect become the default output. WirePlumber prefers them by itself, but
+#    not over an output chosen explicitly before, and Sunshine leaves such a choice behind after
+#    every stream (sound went to the mainboard's digital output). While Sunshine streams, its own
+#    output stays; when it ends, the headphones get the sound back. Another output picked
+#    by hand stays until the headphones connect the next time.
 set -u
 
 A2DP_SINK=0000110b-0000-1000-8000-00805f9b34fb
 command -v bluetoothctl >/dev/null && command -v pactl >/dev/null || exit 0
+[[ -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR ]] || exit 0
 
-# WirePlumber up (the cards appear a moment after it connects)
-for _ in {1..30}; do
-    pgrep -u "$UID" -x wireplumber >/dev/null && pactl info >/dev/null 2>&1 && break
-    sleep 1
-done
-sleep 3
+# the window manager of this session: ends with it
+SESSION=$(pgrep -u "$UID" -x 'i3|sway' | head -n 1)
+session_gone() { [[ -n $SESSION && ! -d /proc/$SESSION ]]; }
+
+# (one from the last session notices within 30 s that it is over)
+exec 9>>"$XDG_RUNTIME_DIR/bt-audio.lock"
+flock -w 60 9 || exit 0
 
 # "PROFILE AVAILABLE..." of card $1 from pactl, empty if it is not there
 card_info() {
@@ -27,7 +32,7 @@ card_info() {
 import json, sys
 for c in json.load(sys.stdin):
     if c["name"] == sys.argv[1]:
-        print(c["active_profile"], *[p for p, v in c["profiles"].items() if v.get("available")])' "$1"
+        print(c["active_profile"], *[p for p, v in c["profiles"].items() if v.get("available")])' "$1" 2>/dev/null
 }
 
 # true if a program records from the microphone of the device with address $1 (a call)
@@ -39,35 +44,79 @@ mine = {s["index"] for s in sources if s["name"].startswith("bluez_input.") and 
 sys.exit(0 if any(o["source"] in mine for o in outputs) else 1)' "$1"
 }
 
-for mac in $(bluetoothctl devices Connected 2>/dev/null | awk '{print $2}'); do
-    bluetoothctl info "$mac" 2>/dev/null | grep -q "$A2DP_SINK" || continue
-    card=bluez_card.${mac//:/_}
-    for _ in {1..10}; do [[ -n $(card_info "$card") ]] && break; sleep 1; done
-    read -r active profiles <<< "$(card_info "$card")"
-    [[ -n ${active:-} ]] || continue
+music_quality() {
+    local mac card active profiles hci
+    for mac in $(bluetoothctl devices Connected 2>/dev/null | awk '{print $2}'); do
+        bluetoothctl info "$mac" 2>/dev/null | grep -q "$A2DP_SINK" || continue
+        card=bluez_card.${mac//:/_}
+        for _ in {1..10}; do [[ -n $(card_info "$card") ]] && break; sleep 1; done
+        read -r active profiles <<< "$(card_info "$card")"
+        [[ -n ${active:-} ]] || continue
 
-    if [[ " $profiles " != *" a2dp-sink"* ]]; then
-        for hci in /sys/class/bluetooth/hci*; do
-            [[ ${hci##*/} == hci[0-9] || ${hci##*/} == hci[0-9][0-9] ]] || continue
-            dbus-send --system --print-reply --dest=org.bluez "/org/bluez/${hci##*/}/dev_${mac//:/_}" \
-                org.bluez.Device1.ConnectProfile "string:$A2DP_SINK" >/dev/null 2>&1 && break
-        done
-        for _ in {1..10}; do
-            read -r active profiles <<< "$(card_info "$card")"
-            [[ " $profiles " == *" a2dp-sink"* ]] && break
-            sleep 1
-        done
-    fi
+        if [[ " $profiles " != *" a2dp-sink"* ]]; then
+            for hci in /sys/class/bluetooth/hci*; do
+                [[ ${hci##*/} == hci[0-9] || ${hci##*/} == hci[0-9][0-9] ]] || continue
+                dbus-send --system --print-reply --dest=org.bluez "/org/bluez/${hci##*/}/dev_${mac//:/_}" \
+                    org.bluez.Device1.ConnectProfile "string:$A2DP_SINK" >/dev/null 2>&1 && break
+            done
+            for _ in {1..10}; do
+                read -r active profiles <<< "$(card_info "$card")"
+                [[ " $profiles " == *" a2dp-sink"* ]] && break
+                sleep 1
+            done
+        fi
 
-    if [[ $active == headset-head-unit* && " $profiles " == *" a2dp-sink "* ]] && ! recording "$mac"; then
-        pactl set-card-profile "$card" a2dp-sink
-    fi
-
-    # the output appears a moment after the profile
-    for _ in {1..10}; do
-        sink=$(pactl list short sinks 2>/dev/null | awk -v s="bluez_output.${mac//:/_}" 'index($2, s) == 1 { print $2; exit }')
-        [[ -n $sink ]] && { pactl set-default-sink "$sink"; break; }
-        sleep 1
+        if [[ $active == headset-head-unit* && " $profiles " == *" a2dp-sink "* ]] && ! recording "$mac"; then
+            pactl set-card-profile "$card" a2dp-sink
+        fi
     done
+}
+
+# The rule above. known: the headphones seen last time; before: the default output then
+known="" before=""
+follow() {
+    local now bt
+    now=$(pactl get-default-sink 2>/dev/null) || return 0
+    bt=$(pactl list short sinks 2>/dev/null | awk '$2 ~ /^bluez_output\./ { s = $2 } END { print s }')
+    # Sunshine streams: look again when it is over
+    if [[ $now == sink-sunshine* ]]; then
+        before=$now
+        return 0
+    fi
+    if [[ -n $bt && $now != bluez_output.* ]] && [[ $bt != "$known" || $before == sink-sunshine* ]]; then
+        pactl set-default-sink "$bt" && now=$bt
+    fi
+    known=$bt before=$now
+}
+
+events=""
+trap '[[ -n $events ]] && kill "$events" 2>/dev/null' EXIT
+trap 'exit 0' TERM INT HUP
+while ! session_gone; do
+    # WirePlumber up (the cards appear a moment after it connects)
+    if ! pgrep -u "$UID" -x wireplumber >/dev/null || ! pactl info >/dev/null 2>&1; then
+        sleep 1
+        continue
+    fi
+    exec {fd}< <(exec env LC_ALL=C stdbuf -oL pactl subscribe 2>/dev/null 9>&-)
+    events=$!
+    sleep 3
+    music_quality 9>&-
+    known="" before=""
+    follow
+    while :; do
+        if IFS= read -r -t 30 line <&"$fd"; then
+            case $line in
+                *"'new' on sink #"*|*"'remove' on sink #"*|*"'change' on server"*) follow ;;
+            esac
+        elif (( $? <= 128 )); then
+            break       # the audio server ended
+        fi
+        session_gone && break
+    done
+    kill "$events" 2>/dev/null
+    exec {fd}<&-
+    events=""
+    sleep 1
 done
 exit 0

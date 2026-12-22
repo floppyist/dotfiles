@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Backlight (polybar ipc module / waybar push module, brightness keys and mouse wheel, with the
+# Backlight (bar module with polybar-watch --push, brightness keys and mouse wheel, with the
 # on-screen bar)
 # Usage: polybar-backlight.sh [up|down]   (no argument: print the current percentage)
 #        polybar-backlight.sh up|down --wheel   the mouse wheel: 5 % per notch
 #        polybar-backlight.sh --check     after a monitor change: the built-in panel comes back
 #                                         on when it was off and is the only monitor now
 #        polybar-backlight.sh --restore   at login: the built-in panel back on, if it was off
-#        polybar-backlight.sh --refresh   at login: external monitors (DDC/CI) once more for the bar
+#        polybar-backlight.sh --events    a line whenever the bar should ask again (polybar-watch)
 #
 # A press moves 5 % (at least one level of the device: some have only 8 or 16) and glides there
 # within 0.1 s; the capsule and the on-screen bar follow the glide. A held key repeats: X repeats
@@ -102,18 +102,14 @@ show() {
         "$summary" >/dev/null 2>&1 8>&- 9>&- &
 }
 
-# The capsule's new text: polybar's IPC hook, waybar's push FIFO (polybar-watch --push backlight;
-# <> never blocks on a FIFO)
+# The capsule's new text: the push FIFO of the bar module (polybar-watch --push backlight; <> never
+# blocks on a FIFO)
 capsule() {
     local fifo=${XDG_RUNTIME_DIR:-}/polybar-push/backlight fd
-    if [[ -n ${WAYLAND_DISPLAY-} ]]; then
-        [[ -n ${XDG_RUNTIME_DIR:-} && -p $fifo && -O $fifo ]] || return 0
-        exec {fd}<>"$fifo" || return 0
-        printf '@@show %s\n' "$1" >&"$fd"
-        exec {fd}<&-
-    else
-        polybar-msg action "#backlight.send.$1" >/dev/null 2>&1
-    fi
+    [[ -n ${XDG_RUNTIME_DIR:-} && -p $fifo && -O $fifo ]] || return 0
+    exec {fd}<>"$fifo" || return 0
+    printf '@@show %s\n' "$1" >&"$fd"
+    exec {fd}<&-
 }
 
 # The built-in panel's output (eDP, LVDS, DSI) -> PANEL; OTHERS: other monitors are on
@@ -335,7 +331,43 @@ ddc_buses() {
     (( ${#BUSES[@]} ))
 }
 
-ddc_store() { now_us; printf '%s %s\n' "$1" "$NOW" > "$RUN/backlight-ddc.value"; }
+ddc_store() {
+    now_us
+    printf '%s %s\n' "$1" "$NOW" > "$RUN/backlight-ddc.value"
+    printf '%s\n' "$1" > "$RUN/backlight-ddc.last"
+}
+
+# The event source of the bar module: a monitor was plugged in, went or came back (udev), or the
+# last question got no answer: again after 2, 4, 8 ... 60 s until there is one. The monitor
+# itself is never polled while all is well.
+ddc_events() {
+    local udev="" fd wait_s=2 rc
+    trap '[[ -n $udev ]] && kill "$udev" 2>/dev/null' EXIT
+    trap 'exit 0' TERM INT HUP PIPE
+    exec {fd}< <(exec udevadm monitor --kernel --subsystem-match=drm 2>/dev/null)
+    udev=$!
+    while :; do
+        IFS= read -r -t "$wait_s" _ <&"$fd"
+        rc=$?
+        if (( rc == 0 )); then
+            # the monitor needs a moment; one question for the whole burst
+            sleep 2
+            while IFS= read -r -t 0.1 _ <&"$fd"; do :; done
+            rm -f "$RUN/backlight-ddc.value"
+            echo
+            wait_s=4
+            continue
+        fi
+        # (udevadm ended: polybar-watch starts this again)
+        (( rc > 128 )) || exit 0
+        if [[ -e $RUN/backlight-ddc.value ]]; then
+            wait_s=60
+        else
+            echo
+            (( wait_s = wait_s >= 60 ? 4 : wait_s * 2, wait_s > 60 )) && wait_s=60
+        fi
+    done
+}
 
 # The brightness -> VAL: the stored value while it is fresh, else the first monitor's
 ddc_get() {
@@ -417,17 +449,19 @@ if (( DDC )); then
             private_run && rm -f "$RUN/backlight-ddc.buses" "$RUN/backlight-ddc.value"
             ;;
         --restore) ;;
-        --refresh)
-            # The bar asks only once, at its start. Right after a cold start that can come to
-            # nothing, and the module stayed empty until the first key press.
-            private_run || exit 1
-            for _ in {1..5}; do
-                sleep 4
-                ddc_get && { capsule "$(field "$VAL%")"; break; }
-            done
-            ;;
+        --events) private_run && ddc_events ;;
         *)
-            private_run && ddc_get && field "$VAL%" || echo ""
+            private_run || { echo ""; exit 0; }
+            if ddc_get; then
+                field "$VAL%"
+            else
+                # no answer (asleep, just switched on, busy): the last value stays in the bar, and
+                # without a value file --events has it asked again
+                rm -f "$RUN/backlight-ddc.value"
+                VAL=""
+                read -r VAL 2>/dev/null < "$RUN/backlight-ddc.last"
+                [[ $VAL =~ ^[0-9]{1,3}$ ]] && field "$VAL%" || echo ""
+            fi
             ;;
     esac
     exit 0
@@ -442,7 +476,8 @@ case "${1:-}" in
         (( MAX >= 100 )) && [[ -w $SYSFS/brightness ]] && GLIDE=1
         press "$1"
         ;;
-    --refresh) ;;
+    # (the keys push every change of a built-in panel themselves)
+    --events) exec sleep infinity ;;
     --check|--restore)
         [[ -e $OFF_FILE ]] || exit 0
         if [[ $1 == --check ]]; then

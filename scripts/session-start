@@ -17,7 +17,6 @@ if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v dbus-update-activation-environment
         SWAYSOCK XCURSOR_THEME XCURSOR_SIZE DISPLAY 2>/dev/null
 fi
 "$HERE/polybar-backlight.sh" --restore >/dev/null 2>&1
-setsid -f "$HERE/polybar-backlight.sh" --refresh >/dev/null 2>&1
 
 running() { pgrep -u "$UID" -x "$1" >/dev/null; }
 
@@ -68,7 +67,8 @@ if command -v pipewire >/dev/null && ! systemd_user pipewire.socket && ! systemd
     running wireplumber || ! command -v wireplumber >/dev/null || setsid -f wireplumber >/dev/null 2>&1
 fi
 
-# Bluetooth headphones still connected from the last session: the music link (A2DP) back
+# Bluetooth headphones: the music link (A2DP) back after a login, and the sound goes to them
+# whenever they connect (stays running for the session)
 setsid -f "$HERE/bt-audio-restore" >/dev/null 2>&1
 
 # The coding agent through a Signal chat, only once it is set up (signal-agent setup)

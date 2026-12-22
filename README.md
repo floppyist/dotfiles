@@ -148,7 +148,7 @@ Muxy, the music capsule shows the host's song and its time instead of the local 
 (the host's rules decide: alone at once, else with the majority). Click the WiFi, VPN or Bluetooth capsule for its menu; right-click VPN or Bluetooth to toggle it (VPN: the last
 used profile). The Bluetooth menu pairs new devices too ("scan for new devices"; trusted, so headphones reconnect by
 themselves), and headphones still connected from the last session get their music link (A2DP) back when you log in
-(`bt-audio-restore`: otherwise they stay in 16 kHz call quality). Click the IP address to copy it, the music to play/pause (right-click: next), the clock for the
+(`bt-audio-restore`: otherwise they stay in 16 kHz call quality). Headphones that connect always become the output, also after a Sunshine stream. Click the IP address to copy it, the music to play/pause (right-click: next), the clock for the
 full date; click the volume to mute it, right-click it for `pulsemixer`. The mouse wheel on the volume or the
 brightness changes it (5 % per notch, with the on-screen bar).
 

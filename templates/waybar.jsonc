@@ -13,7 +13,7 @@
 
     // brightness: the icon is the module's prefix (polybar: format-prefix)
     "custom/backlight": {
-        "exec": "exec ~/.local/bin/polybar-watch --slot backlight --push backlight --prefix '%{F{{yellow_hi}}}󰃠 %{F-}' 3600 ~/.local/bin/polybar-backlight.sh --",
+        "exec": "exec ~/.local/bin/polybar-watch --slot backlight --push backlight --prefix '%{F{{yellow_hi}}}󰃠 %{F-}' 3600 ~/.local/bin/polybar-backlight.sh -- ~/.local/bin/polybar-backlight.sh --events",
         "return-type": "json",
         "hide-empty-text": true,
         "format": " {} ",
