@@ -400,6 +400,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Mail** | `neomutt` | sources the theme in your muttrc |
 | **Music** | `mpv mpv-mpris playerctl ffmpeg chafa python3-Pillow` | Void: links the MPRIS plugin into `~/.config/mpv/scripts` (Void installs it where mpv does not look; without it the music capsule does not see mpv) |
 | **Tools** | `htop xdg-utils` | |
+| **Discord** (x86_64 with glibc) | Discord's own launcher 1.0.176 into `~/.local/opt`, with `libXScrnSaver nss` | it downloads the program on the first start and updates itself |
 | **Streaming** | `obs`; on Void (x86_64, glibc) also Sunshine 2026.914.233613, the project's AppImage unpacked into `~/.local/opt` | Sunshine: udev rule and the module `uhid` for virtual input devices. It runs when you start it (Rofi: Sunshine); settings and pairing with Moonlight: `https://localhost:47990` |
 | **Firewall** (Void only) | `nftables` | `/etc/nftables.conf`: outgoing everything, incoming only answers, ping, DHCP, SSH, and Steam and Sunshine from the home network; Docker containers reach the network, nothing new from outside reaches them. Rules that are there already are kept as `nftables.conf.before-dotfiles` |
 | **Containers** | `docker docker-compose docker-buildx`, with the proprietary NVIDIA driver `nvidia-container-toolkit` | enables the service `docker`, your user in the group `docker`; NVIDIA: the runtime in `/etc/docker/daemon.json` (`--gpus all`) and the CDI description `/etc/cdi/nvidia.yaml` (`--device nvidia.com/gpu=all`), made again after a driver update |

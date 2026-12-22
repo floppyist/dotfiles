@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools streaming firewall containers dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord streaming firewall containers dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -126,6 +126,13 @@ M_DESC[tools]="htop (in Rofi as a floating window) and xdg-utils (opens files an
 right program)."
 M_PKGS[tools]="htop xdg-utils"
 
+M_TITLE[discord]="Discord"
+M_DESC[discord]="Discord (voice and text chat) from the project itself: Void may not ship it. Its launcher, version \
+and checksum pinned, goes into your home directory, downloads the program on the first start and keeps \
+it up to date by itself. x86_64 with glibc only."
+M_PKGS[discord]="libnotify libXScrnSaver nss gtk+3"
+M_STEPS[discord]="links"
+
 M_TITLE[streaming]="Streaming"
 M_DESC[streaming]="OBS Studio (recording, streaming). On Void (x86_64, glibc) also Sunshine: streams the desktop \
 and games to Moonlight on another device in the home network, encoded by the graphics card. Its release \
@@ -238,6 +245,11 @@ mod_pkgs() {
                 *)       MP+=(void-repo-nonfree linux-headers "$NVIDIA_DRIVER") ;;
             esac
         fi
+        return
+    fi
+    if [[ $1 == discord ]]; then
+        MP=()
+        [[ $LIBC == glibc && $ARCH == x86_64* ]] && MP=(libnotify libXScrnSaver nss gtk+3 @bin:discord)
         return
     fi
     if [[ $1 == streaming ]]; then
@@ -357,6 +369,7 @@ mods_default() {
     [[ -n $BACKLIGHT ]]  && { SEL[monitor]=0;   M_OFF[monitor]="laptop (has a backlight)"; }
     [[ -n $DM ]]         && { SEL[autostart]=0; M_OFF[autostart]="uses $DM"; }
     [[ $INIT == openrc ]] && { SEL[zram]=0;     M_OFF[zram]="not on OpenRC"; }
+    [[ $LIBC == glibc && $ARCH == x86_64* ]] || { SEL[discord]=0; M_OFF[discord]="x86_64 with glibc only"; }
     [[ $DISTRO == void ]] || { SEL[firewall]=0; M_OFF[firewall]="Void only"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"

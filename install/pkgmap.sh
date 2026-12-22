@@ -99,6 +99,7 @@ brightnessctl             | =                          | =                      
 ddcutil                   | =                          | =                              | ~      | =                                   | =
 zramen                    | zram-generator             | systemd-zram-generator         | ~      | zram-generator                      | -
 gamemode                  | =                          | =                              | ~      | =                                   | =
+nss                       | =                          | libnss3                        | ~      | =                                   | =
 obs                       | obs-studio                 | obs-studio                     | ~      | obs-studio                          | obs-studio
 nftables                  | =                          | =                              | ~      | =                                   | =
 docker                    | =                          | docker.io                      | ~      | moby-engine                         | =

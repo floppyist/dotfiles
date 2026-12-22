@@ -34,6 +34,11 @@ UP_SHA[tree-sitter:x86_64]=d01042f94ba3d6827ddc9788e235f75d8366431be42bdf90ade53
 UP_URL[tree-sitter:aarch64]=https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-linux-arm64.gz
 UP_SHA[tree-sitter:aarch64]=404be5d54a4955571c4067c21d4699660eab3a534cefb0659341b207f7139ec5
 
+# Discord: the launcher; it downloads the program into ~/.config/discord and updates it
+UP_KIND[discord]=bin UP_VER[discord]=1.0.176 UP_LINK[discord]=discord
+UP_URL[discord:x86_64]=https://dl.discordapp.net/apps/linux/1.0.176/discord-1.0.176.tar.gz
+UP_SHA[discord:x86_64]=f54b02eb9b7778a4d7a4524ab7729f61ed3549a856f3e86333012d4456ce4dfc
+
 # Sunshine: streams the desktop to Moonlight. The AppImage, unpacked (no FUSE needed)
 UP_KIND[sunshine]=bin UP_VER[sunshine]=2026.914.233613 UP_LINK[sunshine]=sunshine
 UP_URL[sunshine:x86_64]=https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine_2026.914.233613_x86_64.AppImage
@@ -137,6 +142,7 @@ up_install_bin() {
     mkdir -p "$dest.new" || { rm -rf "$tmp"; return 1; }
     case $n in
         fzf)         tar -xzf "$tmp/dl" -C "$dest.new" fzf ;;
+        discord)     tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         neovim)      tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         tree-sitter) gzip -dc "$tmp/dl" > "$dest.new/tree-sitter" && chmod 755 "$dest.new/tree-sitter" ;;
         sunshine)    chmod 755 "$tmp/dl" && (cd "$tmp" && ./dl --appimage-extract >/dev/null) &&
@@ -146,6 +152,10 @@ up_install_bin() {
     mv "$dest.new" "$dest" || return 1
     mkdir -p "$HOME/.local/bin" || return 1
     case $n in neovim) ln -sfn "$dest/bin/nvim" "$link" ;; sunshine) ln -sfn "$dest/AppRun" "$link" ;; *) ln -sfn "$dest/${UP_LINK[$n]}" "$link" ;; esac || return 1
+    if [[ $n == discord ]]; then
+        old=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps
+        mkdir -p "$old" && ln -sfn "$dest/discord.png" "$old/discord.png"
+    fi
     if [[ $n == sunshine ]]; then
         old=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps
         mkdir -p "$old" && ln -sfn "$dest/usr/share/icons/hicolor/scalable/apps/dev.lizardbyte.app.Sunshine.svg" "$old/"

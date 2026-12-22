@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Discord
+GenericName=Voice Chat
+Comment=Voice and text chat
+Exec=discord --url -- %u
+TryExec=discord
+Icon=discord
+StartupWMClass=discord
+Terminal=false
+MimeType=x-scheme-handler/discord;
+Categories=Network;InstantMessaging;
