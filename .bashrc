@@ -268,6 +268,11 @@ alias mutt='neomutt'
 alias mpv='mpvim'
 alias mixer='pulsemixer'
 alias cb='clip'
+# its settings file not in ~ (the directory has to exist)
+nvidia-settings() {
+    mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/nvidia"
+    command nvidia-settings --config="${XDG_CONFIG_HOME:-$HOME/.config}/nvidia/settings" "$@"
+}
 
 # ── Tools ────────────────────────────────────────────────────────────────────
 

@@ -150,6 +150,7 @@ tidy_home() {
     tidy_move "$HOME/.cargo" "$XDG_D/cargo"
     tidy_move "$HOME/.rustup" "$XDG_D/rustup"
     tidy_move "$HOME/.docker" "$XDG_C/docker"
+    tidy_move "$HOME/.nvidia-settings-rc" "$XDG_C/nvidia/settings"
     tidy_move "$HOME/.python_history" "$XDG_S/python/history"
     # bash's history: running shells still write the old file when they exit, so append it
     if [[ -f $HOME/.bash_history && ! -L $HOME/.bash_history ]]; then
