@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Start the desktop dotfiles.conf `session` names: x11 (startx: ~/.xinitrc, i3) or wayland
-# (start-sway). ~/.bash_profile runs it after logging in on tty1 (./install.sh writes that).
+# Start the desktop dotfiles.conf `session` names: x11 (startx: ~/.config/X11/xinitrc, i3) or
+# wayland (start-sway). ~/.bash_profile runs it after logging in on tty1 (./install.sh writes that).
 # If the chosen one is not installed, the other one starts.
 set -u
 HERE=$(dirname "$(readlink -f "$0")")
+
+# The XDG directories for the whole session, also when ~/.bashrc did not load them. startx takes
+# the session file from XINITRC and puts the cookie where XAUTHORITY says (both set there).
+# shellcheck source=/dev/null
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh"
 
 session=$("$HERE/dotfiles" get session 2>/dev/null)
 case $session in

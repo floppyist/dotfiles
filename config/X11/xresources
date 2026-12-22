@@ -1,0 +1,3 @@
+! Cursor theme drawn by `dotfiles apply` (~/.local/share/icons/dotfiles). The cursor size and Xft.dpi
+! (the scale) come from dotfiles.conf: xinitrc and `dotfiles apply` merge them.
+Xcursor.theme: dotfiles

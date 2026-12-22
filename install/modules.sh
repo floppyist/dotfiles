@@ -108,7 +108,7 @@ M_STEPS[firefox]="firefox"
 
 M_TITLE[mail]="Mail"
 M_DESC[mail]="neomutt with the theme and new-mail notifications: adds two source lines to your \
-muttrc (creates ~/.muttrc if you have none). Your accounts stay yours."
+muttrc (creates ~/.config/mutt/muttrc if you have none). Your accounts stay yours."
 M_PKGS[mail]="neomutt"
 M_STEPS[mail]="mail"
 
@@ -154,7 +154,7 @@ M_STEPS[kernel]="kernel"
 M_TITLE[autostart]="Start the desktop on login"
 M_DESC[autostart]="Logging in on tty1 starts the desktop (start-session from ~/.bash_profile: X11 or \
 Wayland, as dotfiles.conf session says), logging out ends the login again. Not for a display manager: \
-it does not read ~/.xinitrc."
+it does not read ~/.config/X11/xinitrc."
 M_STEPS[autostart]="autostart"
 
 # ── Hardware fixes ────────────────────────────────────────────────────────────────

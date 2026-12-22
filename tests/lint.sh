@@ -19,7 +19,7 @@ bad()  { printf '\033[31m   FAILED: %s\033[0m\n' "$*"; FAILED+=("$1"); }
 # Shell scripts: by shebang or shellcheck directive, and the files that are only sourced
 mapfile -t SH < <(
     for f in install.sh install/*.sh scripts/* scripts/lib/*.sh kernelforge/bin/* kernelforge/lib/*.sh \
-             config/polybar/launch.sh config/bash/*.bash .bashrc tests/*.sh; do
+             config/polybar/launch.sh config/bash/*.bash config/shell/env.sh config/X11/xinitrc .bashrc tests/*.sh; do
         [[ -f $f ]] || continue
         first=$(head -n 1 "$f")
         if [[ $first == '#!'*sh* || $first == '# shellcheck shell='* || $f == *.sh || $f == *.bash || $f == .bashrc ]]; then

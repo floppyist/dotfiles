@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Wayland session: sway with this desktop (the twin of ~/.xinitrc for X11).
+# Start the Wayland session: sway with this desktop (the twin of ~/.config/X11/xinitrc for X11).
 # Run from a console (tty), not from inside another graphical session. Logging in on tty1
 # starts it by itself when dotfiles.conf has `session = wayland` (start-session).
 #

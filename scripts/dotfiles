@@ -15,9 +15,9 @@ Two files: dotfiles.conf in the repository root holds the defaults and documents
 your own settings live in ~/.config/dotfiles.conf (only the keys you change; it wins).
 `apply` renders templates/* into ~/.config/dotfiles/, which the configs of i3, sway, polybar,
 waybar, rofi, dunst, alacritty, tmux, neovim, neomutt, GTK, fzf and Firefox include. Shell scripts
-source ~/.config/dotfiles/theme.sh. The mouse cursor theme is drawn into ~/.icons/dotfiles
+source ~/.config/dotfiles/theme.sh. The mouse cursor theme is drawn into ~/.local/share/icons/dotfiles
 (scripts/dotfiles-cursors). Hardware (temperature sensor, backlight) is looked up on every
-apply; .xinitrc and start-sway run one at every login.
+apply; xinitrc and start-sway run one at every login.
 
 X11 (i3): scale = auto takes the factor from the primary monitor (`displays scale`: its density /
 auto_dpi; `displays` scales the others so a window has the same physical size everywhere); without
@@ -56,9 +56,10 @@ GRUVBOX = {
 ANSI = ["red", "green", "yellow", "blue", "purple", "aqua"]  # index + 1 = ANSI color number
 TERMINALS = ["alacritty", "kitty", "wezterm", "xterm", "urxvt", "st"]
 CURSOR_STYLES = ["light", "dark", "accent"]
-CURSOR_THEME = "dotfiles"      # the name in .Xresources, .xinitrc, start-sway and gtk-3.0/settings.ini
-CURSOR_DIR = os.path.join(HOME, ".icons", CURSOR_THEME)   # ~/.icons: xcb-cursor (i3) does not
-                                                          # search ~/.local/share/icons
+CURSOR_THEME = "dotfiles"      # the name in xresources, xinitrc, start-sway and gtk-3.0/settings.ini
+# ~/.local/share/icons (XCURSOR_PATH in config/shell/env.sh: older xcb-cursor only searches ~/.icons)
+CURSOR_DIR = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),
+                          "icons", CURSOR_THEME)
 YES_NO = ["yes", "no"]
 
 # The right half of the bar (polybar modules-right). Capsules start with a gap module;
@@ -369,7 +370,7 @@ def temp_sensor(choice):
     """The CPU temperature file (millidegrees) for polybar's hwmon-path, "" without one.
     auto: the first of TEMP_SENSORS (hwmon driver names, then thermal zone types); else the
     hwmon name or zone type given in dotfiles.conf. The path holds the hwmon number, which can
-    change between boots: .xinitrc applies at every login."""
+    change between boots: xinitrc applies at every login."""
     if choice == "none":
         return ""
     found = {}
@@ -443,7 +444,7 @@ def fan_sensor(choice):
     """The fan file (rpm) of the bar's fan capsule, "" without one. auto: the first fan that turns
     (fanN_input above 0) of the mainboard's sensor chip, not a graphics card's; else
     "<hwmon name>:fanN" from dotfiles.conf, e.g. nct6797:fan2. Like the temperature, the path
-    holds the hwmon number: .xinitrc applies at every login."""
+    holds the hwmon number: xinitrc applies at every login."""
     if choice == "none":
         return ""
     for d in sorted(glob.glob(os.path.join(SYS, "class", "hwmon", "hwmon*")), key=numbered):
@@ -557,7 +558,7 @@ def resolve(c):
     v["scale_pct"] = str(round(s * 100))
     v["scale_reason"] = why
     v["dpi"] = str(round(96 * s))
-    # GTK draws widgets only at whole factors: from 2 on .xinitrc sets GDK_SCALE (at login) and
+    # GTK draws widgets only at whole factors: from 2 on xinitrc sets GDK_SCALE (at login) and
     # GDK_DPI_SCALE, which takes that factor back out of the fonts (they follow Xft.dpi already)
     gdk = int(s) if s >= 2 else 1
     v["gdk_scale"] = str(gdk)

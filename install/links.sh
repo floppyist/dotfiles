@@ -110,6 +110,78 @@ prune() {
     done < <(find "$1/" -maxdepth "$2" -type l -print0)
 }
 
+# ── A tidy $HOME ──────────────────────────────────────────────────────────────────
+# Moves what programs put into ~ to where config/shell/env.sh points them now (XDG directories).
+# Only into a place that is still free; personal files (git config, history, Wine, muttrc) are
+# never deleted, caches are when the new place has one already. In LINKS_DRY: LINKS_TIDY lists it.
+
+XDG_C=${XDG_CONFIG_HOME:-$HOME/.config} XDG_K=${XDG_CACHE_HOME:-$HOME/.cache}
+XDG_D=${XDG_DATA_HOME:-$HOME/.local/share} XDG_S=${XDG_STATE_HOME:-$HOME/.local/state}
+
+# tidy_move SRC DST [cache]: SRC to DST if DST is free; a cache is dropped if DST exists
+tidy_move() {
+    local src=$1 dst=$2 kind=${3:-}
+    [[ -e $src && ! -L $src ]] || return 0
+    if [[ -e $dst || -L $dst ]]; then
+        [[ $kind == cache ]] || { (( LINKS_DRY )) || echo "keep    ${src/#$HOME/\~} (${dst/#$HOME/\~} exists)"; return 0; }
+        (( LINKS_DRY )) && { LINKS_TIDY+=("remove ${src/#$HOME/\~} (a cache, ${dst/#$HOME/\~} is in use)"); return 0; }
+        rm -rf "$src" && echo "remove  $src (cache, $dst is in use)"
+        return 0
+    fi
+    (( LINKS_DRY )) && { LINKS_TIDY+=("move ${src/#$HOME/\~} to ${dst/#$HOME/\~}"); return 0; }
+    mkdir -p "$(dirname "$dst")" && mv "$src" "$dst" && echo "move    $src -> $dst"
+}
+
+# tidy_remove PATH WHY: delete PATH (only what was generated, or holds nothing)
+tidy_remove() {
+    [[ -e $1 && ! -L $1 ]] || return 0
+    (( LINKS_DRY )) && { LINKS_TIDY+=("remove ${1/#$HOME/\~} ($2)"); return 0; }
+    rm -rf "$1" && echo "remove  $1 ($2)"
+}
+
+tidy_home() {
+    LINKS_TIDY=()
+    tidy_move "$HOME/.gitconfig" "$XDG_C/git/config"
+    tidy_move "$HOME/.muttrc" "$XDG_C/mutt/muttrc"
+    tidy_move "$HOME/.wine" "$XDG_D/wine"
+    tidy_move "$HOME/.gradle" "$XDG_D/gradle" cache
+    tidy_move "$HOME/.npm" "$XDG_K/npm" cache
+    tidy_move "$HOME/.nv/ComputeCache" "$XDG_K/nv" cache
+    tidy_move "$HOME/.cargo" "$XDG_D/cargo"
+    tidy_move "$HOME/.rustup" "$XDG_D/rustup"
+    tidy_move "$HOME/.docker" "$XDG_C/docker"
+    tidy_move "$HOME/.python_history" "$XDG_S/python/history"
+    # bash's history: running shells still write the old file when they exit, so append it
+    if [[ -f $HOME/.bash_history && ! -L $HOME/.bash_history ]]; then
+        if (( LINKS_DRY )); then
+            LINKS_TIDY+=("move ~/.bash_history to ${XDG_S/#$HOME/\~}/bash/history")
+        else
+            mkdir -p "$XDG_S/bash" && cat "$HOME/.bash_history" >> "$XDG_S/bash/history" &&
+                rm "$HOME/.bash_history" && echo "move    $HOME/.bash_history -> $XDG_S/bash/history"
+        fi
+    fi
+    # the pi coding agent: not while it runs (it writes its session there)
+    if [[ -d $HOME/.pi ]] && ! pgrep -u "$(id -u)" -x pi >/dev/null 2>&1; then
+        tidy_move "$HOME/.pi/agent" "$XDG_C/pi/agent"
+    fi
+    # the cursor theme `dotfiles apply` drew there before (it draws it into ~/.local/share/icons)
+    [[ -f $HOME/.icons/dotfiles/.dotfiles-cursors ]] && tidy_remove "$HOME/.icons/dotfiles" "the cursor theme, now in ${XDG_D/#$HOME/\~}/icons"
+    # the X cookie: not while the running session uses it (startx puts it into XDG_RUNTIME_DIR now)
+    [[ ${XAUTHORITY-} != "$HOME/.Xauthority" ]] && tidy_remove "$HOME/.Xauthority" "the X cookie, now in \$XDG_RUNTIME_DIR"
+    # Void's skeleton ~/.bash_logout: only a comment
+    [[ -f $HOME/.bash_logout ]] && ! grep -qv '^[[:space:]]*\(#.*\)\?$' "$HOME/.bash_logout" &&
+        tidy_remove "$HOME/.bash_logout" "only a comment"
+    # dbus-launch's autolaunch addresses (the session runs its own bus)
+    [[ -d $HOME/.dbus ]] && [[ -z $(find "$HOME/.dbus" -mindepth 1 -not -path "$HOME/.dbus/session-bus*" -print -quit) ]] &&
+        tidy_remove "$HOME/.dbus" "dbus-launch's old addresses"
+    # what is left empty
+    local d
+    for d in "$HOME/.nv" "$HOME/.pi" "$HOME/.icons"; do
+        [[ -d $d && ! -L $d ]] && [[ -z $(ls -A "$d") ]] && tidy_remove "$d" "empty"
+    done
+    return 0
+}
+
 # Files below config/: tracked and new ones, not the gitignored ones (generated files, backups)
 config_files() {
     if git -C "$DOTFILES" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -131,10 +203,9 @@ links_run() {
         link "$DOTFILES/$rel" "$CONFIG/${rel#config/}" || return 1
     done < <(config_files | sort -z)
 
-    # Dotfiles in $HOME
-    for name in .bashrc .inputrc .xinitrc .Xresources; do
-        link "$DOTFILES/$name" "$HOME/$name" || return 1
-    done
+    # The only dotfile in $HOME: bash reads nothing else (xinitrc, xresources and inputrc are
+    # in ~/.config, config/shell/env.sh points the programs there)
+    link "$DOTFILES/.bashrc" "$HOME/.bashrc" || return 1
 
     # Scripts -> ~/.local/bin (files only: scripts/lib holds what they source)
     for src in "$DOTFILES"/scripts/*; do
@@ -143,7 +214,7 @@ links_run() {
     done
 
     # Desktop entries -> ~/.local/share/applications, each only where its program is installed,
-    # so rofi never shows a launcher that fails. The session's PATH (.xinitrc) starts with
+    # so rofi never shows a launcher that fails. The session's PATH (xinitrc) starts with
     # ~/.local/bin: the menus of this repository and terminal.sh are found there (linked above),
     # also when this shell's PATH does not have it yet.
     local PATH="$HOME/.local/bin:$PATH"
@@ -171,6 +242,7 @@ links_run() {
     prune "$HOME/.local/bin" 1
     prune "$HOME/.local/share/applications" 1
 
+    tidy_home
     (( LINKS_DRY )) && return 0
 
     # Executable bits (git tracks them, this is for copies without git)

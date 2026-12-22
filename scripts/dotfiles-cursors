@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """dotfiles-cursors - the desktop's X cursor theme, drawn from the palette
 
-usage: dotfiles-cursors build DIR [KEY=VALUE ...]       write the theme to DIR (e.g. ~/.icons/dotfiles)
+usage: dotfiles-cursors build DIR [KEY=VALUE ...]       write the theme to DIR (e.g. ~/.local/share/icons/dotfiles)
        dotfiles-cursors preview FILE.png [KEY=VALUE ...]  draw every cursor into one picture
 
 KEY=VALUE: body, edge, accent, red = #rrggbb (the fill of the shapes, their outline, the busy
 indicator, "not allowed"); size = an extra size in px besides 24, 32, 48 and 64.
 
-`dotfiles apply` runs `build ~/.icons/dotfiles` with the colors and cursor_size of
+`dotfiles apply` runs `build ~/.local/share/icons/dotfiles` with the colors and cursor_size of
 dotfiles.conf. `build` does nothing when DIR already holds this version with these values and
 prints `built DIR` otherwise. It only replaces a DIR that it created itself.
 

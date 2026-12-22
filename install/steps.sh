@@ -586,14 +586,17 @@ links_plan() {
     LINKS_PLANNED=1
     LINKS_PLAN_TODO=$LINKS_TODO
     LINKS_PLAN_BACKUPS=("${LINKS_BACKUPS[@]}")
+    LINKS_PLAN_TIDY=("${LINKS_TIDY[@]}")
 }
 
 plan_links() {
     local f
     links_plan
-    (( LINKS_PLAN_TODO )) || return 1
-    PLAN=("$LINKS_PLAN_TODO links into ~/.config, ~/.local/bin, ~/.local/share/applications")
+    (( LINKS_PLAN_TODO + ${#LINKS_PLAN_TIDY[@]} )) || return 1
+    PLAN=()
+    (( LINKS_PLAN_TODO )) && PLAN+=("$LINKS_PLAN_TODO links into ~/.config, ~/.local/bin, ~/.local/share/applications")
     for f in "${LINKS_PLAN_BACKUPS[@]}"; do PLAN+=("keep ${f/#$HOME/\~} as *.bak-$STAMP"); done
+    for f in "${LINKS_PLAN_TIDY[@]}"; do PLAN+=("tidy ~: $f"); done
 }
 
 run_links() {
@@ -684,7 +687,7 @@ muttrc_find() {
 
 plan_mail() {
     local l n=0
-    if ! muttrc_find; then PLAN=("create ~/.muttrc with the two source lines (accounts go above them)"); return 0; fi
+    if ! muttrc_find; then PLAN=("create ~/.config/mutt/muttrc with the two source lines (accounts go above them)"); return 0; fi
     for l in "${MUTT_LINES[@]}"; do grep -qsF "$l" "$MUTTRC" || (( n++ )); done
     (( n )) || return 1
     PLAN=("add $n source lines to ${MUTTRC/#$HOME/\~} (theme and new-mail notifications)")
@@ -693,7 +696,8 @@ plan_mail() {
 run_mail() {
     local l add=()
     if ! muttrc_find; then
-        MUTTRC=$HOME/.muttrc
+        MUTTRC=$CONFIG/mutt/muttrc
+        mkdir -p "$CONFIG/mutt" || return 1
         printf '%s\n' "# neomutt: put your account settings here, above the source lines (the theme comes last)" \
             > "$MUTTRC" || return 1
         say "created $MUTTRC"
@@ -737,7 +741,7 @@ run_mpris() {
 # ── Theme ─────────────────────────────────────────────────────────────────────────
 
 plan_theme() {
-    PLAN=("generate ~/.config/dotfiles from dotfiles.conf, draw the cursor theme into ~/.icons/dotfiles")
+    PLAN=("generate ~/.config/dotfiles from dotfiles.conf, draw the cursor theme into ~/.local/share/icons/dotfiles")
     keyboard_detect && PLAN+=("keyboard layout $KB_LAYOUT (console keymap in $KB_FROM) into ~/.config/dotfiles.conf")
     session_conf
     [[ $_SC != "$SESSION_START" ]] && PLAN+=("session = $SESSION_START into ~/.config/dotfiles.conf (what tty1 starts)")
@@ -857,7 +861,7 @@ plan_autostart() {
     else
         PLAN=("~/.bash_profile: logging in on tty1 runs start-session (X11 or Wayland: dotfiles.conf session)")
     fi
-    [[ -n $DM ]] && PLAN+=("!the display manager $DM is enabled: it does not read ~/.xinitrc")
+    [[ -n $DM ]] && PLAN+=("!the display manager $DM is enabled: it does not read ~/.config/X11/xinitrc")
     return 0
 }
 
@@ -895,7 +899,7 @@ run_autostart() {
     fi
     { echo; autostart_block; } >> "$f" || return 1
     say "~/.bash_profile starts the desktop after logging in on tty1"
-    [[ -n $DM ]] && warn "The display manager $DM is enabled: it starts its own session, not ~/.xinitrc."
+    [[ -n $DM ]] && warn "The display manager $DM is enabled: it starts its own session, not ~/.config/X11/xinitrc."
     return 0
 }
 

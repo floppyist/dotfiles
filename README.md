@@ -73,7 +73,7 @@ touchpads) is detected, and every guess can be overridden there.
 | **Browser** | `Firefox` (`userChrome.css`/`userContent.css` in the desktop colors; no buttons, a running download is an accent line under the URL bar) |
 | **GTK apps** | Adwaita dark with the palette on top (file dialogs, tray menus, polkit prompts) |
 | **Mouse cursor** | its own theme, drawn in the palette by `dotfiles apply` (`scripts/dotfiles-cursors`): sharp shapes, the busy indicator in the accent; `light`, `dark` or `accent` |
-| **Mail** | `neomutt` (theme in `config/mutt/theme.muttrc`; accounts stay in `~/.muttrc`) |
+| **Mail** | `neomutt` (theme in `config/mutt/theme.muttrc`; accounts stay in `~/.config/mutt/muttrc`) |
 | **Music** | `mpvim`, a vim-style terminal UI for `mpv` with the album cover (embedded or `cover.jpg`; sharper with `chafa`, `:cover` toggles it); `:dancer` shows a pixel-art sprite dancing to the track instead (`MPVIM_DANCER` picks another Aseprite sheet) |
 | **Scripts** | Bluetooth, WiFi, VPN, display (Windows-style and `displays`), power menu, volume/brightness OSD, screenshots (region or window on a frozen screen), screensaver, mail notifications |
 
@@ -127,9 +127,17 @@ and the duration of commands that took 2 s or longer. The second line is the inp
 - **History and fzf:** <kbd>Up</kbd>/<kbd>Down</kbd> search the history for lines starting with what is typed;
   <kbd>Ctrl</kbd> <kbd>r</kbd> (history), <kbd>Ctrl</kbd> <kbd>t</kbd> (files) and <kbd>Alt</kbd> <kbd>c</kbd> (cd)
   open fzf in place of the second prompt line, styled like Rofi (input on top, accent bar on the selected row).
-- **Fast:** all of it is readline itself (`~/.inputrc`, `config/bash/vim.bash`), nothing runs while you type, and the
+- **Fast:** all of it is readline itself (`~/.config/readline/inputrc`, `config/bash/vim.bash`), nothing runs while you type, and the
   prompt starts no subshell (bash 5.3). A new shell starts in about 20 ms; `git` only runs inside a repository.
 - **Emacs keys instead:** remove `set -o vi` from `.bashrc`; the prompt then always shows the insert-mode bar.
+- **A tidy home:** `config/shell/env.sh` (sourced first by `.bashrc` and by `start-session`) sets the XDG
+  directories and points the programs that would write into `~` there: the X session (`~/.config/X11/xinitrc`,
+  `xresources`, the X cookie in `$XDG_RUNTIME_DIR`), readline, the bash history (`~/.local/state/bash/history`),
+  the cursor theme (`~/.local/share/icons`), CUDA, npm, Gradle, Wine, Docker, Cargo, Python and the pi agent
+  (moved only while pi is not running).
+  `./install.sh links` moves what is still in `~` there (only into free places; caches are dropped when the new
+  place has one). Left in `~` are what has no setting: `.bashrc`, `.bash_profile`, `.ssh`, `.pki`, `.steam`,
+  `.android` and some games.
 
 ## Polybar
 
@@ -210,7 +218,7 @@ dotfiles apply                    # after editing by hand
 ```
 
 `dotfiles apply` checks every value (unknown keys and invalid values are reported, nothing is changed then),
-renders `templates/*` into `~/.config/dotfiles/`, draws the cursor theme into `~/.icons/dotfiles`, and reloads i3,
+renders `templates/*` into `~/.config/dotfiles/`, draws the cursor theme into `~/.local/share/icons/dotfiles`, and reloads i3,
 Polybar, dunst and tmux. Alacritty, Rofi and fzf pick the change up by themselves, Neovim, GTK programs, Firefox and
 open shells on their next start (also the new cursor). Idle times and the keyboard layout are applied immediately.
 
@@ -449,7 +457,7 @@ The complete installation, in this order:
    `~/.local/share/applications/` (see [Launchers](#3-launchers)). Files in the way are kept as
    `*.bak-<timestamp>`, links to files that were removed from the repository are deleted.
 5. Firefox: links `userChrome.css` and `userContent.css` into your profile (Firefox creates one first if there is
-   none) and switches them on in `user.js`. neomutt: adds the theme to your muttrc (or creates `~/.muttrc`).
+   none) and switches them on in `user.js`. neomutt: adds the theme to your muttrc (or creates `~/.config/mutt/muttrc`).
 6. Runs `dotfiles apply` (theme files, cursor theme). Your console keymap becomes `keyboard_layout` in
    `~/.config/dotfiles.conf` when X has no layout of its own.
 7. Installs the Neovim plugins at the versions of `lazy-lock.json`; language servers and Treesitter parsers follow
@@ -465,7 +473,7 @@ The complete installation, in this order:
 > `nm-connection-editor`, networks saved by iwd are picked again in the WiFi menu.
 
 Then restart the computer (the installer offers it at the end) and log in on tty1: the desktop starts. With a
-display manager, pick a session that runs `~/.xinitrc`. Every step checks first what is already done, so the
+display manager, pick a session that runs `~/.config/X11/xinitrc`. Every step checks first what is already done, so the
 installer can run again at any time, also for a module added later.
 
 Without the menus:
@@ -582,8 +590,8 @@ of the running series.
 > Everything is linked, not copied: editing the repository or switching git branches changes the running desktop
 > (Alacritty reloads its config live, scripts and Rofi pick up changes on their next start).
 
-`~/.local/bin` must be in your `$PATH`. `.xinitrc` and `.bashrc` both export it. The `.desktop` launchers and the
-scripts rely on this, so start i3 through `.xinitrc`.
+`~/.local/bin` must be in your `$PATH`. `xinitrc` and `.bashrc` both export it. The `.desktop` launchers and the
+scripts rely on this, so start i3 through `~/.config/X11/xinitrc` (`start-session` does: startx reads `XINITRC`).
 
 neomutt: put your account settings above the two `source` lines in your muttrc, so the theme wins, and remove your
 own `color`, `index_format`, `status_format`, `status_chars` and `to_chars` lines, the theme sets them.
@@ -632,8 +640,8 @@ repository.
 - **Colors look like defaults (dunst, Rofi, Alacritty):** the generated files are missing. Run `dotfiles apply`.
 - **Old mouse cursor in some programs:** programs load the cursor theme when they start, i3 when it restarts. After
   the first `dotfiles apply` log out and back in once. Programs started without the session environment use
-  `~/.icons/default/index.theme`; put `Inherits=dotfiles` there to get the same cursor. `dotfiles apply` leaves a
-  `~/.icons/dotfiles` alone that it did not create (it says so); rename that directory.
+  `~/.local/share/icons/default/index.theme`; put `Inherits=dotfiles` there to get the same cursor. `dotfiles apply`
+  leaves a `~/.local/share/icons/dotfiles` alone that it did not create (it says so); rename that directory.
 - **GTK program still light or unchanged:** GTK reads `~/.config/gtk-3.0/` only when a program starts; restart it. Tools like `lxappearance` replace the linked `settings.ini` with their own file, run `./install.sh links` again to restore the link (your file is kept as a backup).
 
 ## License

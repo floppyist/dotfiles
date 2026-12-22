@@ -18,7 +18,7 @@
 # so the text is in the kill ring (p) and u undoes it. "y..." uses copy-region-as-kill.
 # "c..." continues with `i` and then puts the cursor back where the object was (normal
 # mode moves a cursor at the end of the line onto the last character, insert mode does
-# not). keyseq-timeout 0 (~/.inputrc) makes readline wait for the last key instead of
+# not). keyseq-timeout 0 (~/.config/readline/inputrc) makes readline wait for the last key instead of
 # running a plain `c`/`d`/`y` after half a second.
 # Cost: plain string operations when such a key is typed, nothing per prompt or keystroke.
 

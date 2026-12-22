@@ -1,6 +1,6 @@
 # neomutt theme  ·  matches the desktop palette
 #
-# Source it from ~/.muttrc (accounts and behaviour stay there):
+# Source it from your muttrc (~/.config/mutt/muttrc) (accounts and behaviour stay there):
 #   source ~/.config/mutt/theme.muttrc
 #
 # Colors are the terminal's 16 palette colors, which alacritty.toml sets to the desktop palette.

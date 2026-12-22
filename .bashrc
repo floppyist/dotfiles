@@ -5,6 +5,10 @@
 
 # ── Environment (all shells) ─────────────────────────────────────────────────
 
+# XDG directories and the programs that would write into ~ otherwise (config/shell/env.sh)
+# shellcheck source=/dev/null
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh"
+
 # Prepend a directory to PATH only if it is not there yet (avoids duplicates in nested shells)
 path_prepend() {
     case ":$PATH:" in
@@ -15,7 +19,8 @@ path_prepend() {
 path_prepend "$HOME/.local/bin"
 export PATH
 
-[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+# shellcheck source=/dev/null
+[ -f "${CARGO_HOME:-$HOME/.cargo}/env" ] && . "${CARGO_HOME:-$HOME/.cargo}/env"
 
 # Editor for git, crontab, ... and for `v` in the shell's normal mode (edit the line in vim)
 export EDITOR="${EDITOR:-nvim}"
@@ -38,10 +43,13 @@ export VISUAL="${VISUAL:-$EDITOR}"
 HISTCONTROL=ignoreboth:erasedups
 HISTSIZE=10000
 HISTFILESIZE=20000
+# in ~/.local/state, not ~/.bash_history
+HISTFILE="${XDG_STATE_HOME:-$HOME/.local/state}/bash/history"
+[[ -d ${HISTFILE%/*} ]] || mkdir -p "${HISTFILE%/*}"
 shopt -s histappend checkwinsize
 
 # Vi mode: readline's own (nothing runs per keystroke) plus the text objects from
-# ~/.config/bash/vim.bash (ciw, da", yi( ...). Readline settings: ~/.inputrc.
+# ~/.config/bash/vim.bash (ciw, da", yi( ...). Readline settings: ~/.config/readline/inputrc.
 set -o vi
 # shellcheck source=/dev/null
 [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/bash/vim.bash" ]] && . "${XDG_CONFIG_HOME:-$HOME/.config}/bash/vim.bash"

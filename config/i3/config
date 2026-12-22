@@ -18,7 +18,7 @@ focus_follows_mouse off
 default_border pixel 0
 
 # ── Autostart ──────────────────────────────────────────────────────────────────
-# Session setup (xrdb, keyboard, cursor) lives in ~/.xinitrc
+# Session setup (xrdb, keyboard, cursor) lives in ~/.config/X11/xinitrc
 # polkit agent and PipeWire, unless the system starts them (scripts/session-start)
 exec --no-startup-id ~/.local/bin/session-start
 exec --no-startup-id dunst

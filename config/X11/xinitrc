@@ -18,7 +18,7 @@ DF_GDK_DPI_SCALE=1.000
 DF_CURSOR_SIZE_PX=32
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
 
-xrdb -merge ~/.Xresources
+xrdb -merge "${XDG_CONFIG_HOME:-$HOME/.config}/X11/xresources"
 
 # The scale: Xft.dpi for everything that draws text (i3, GTK, Qt, alacritty, Firefox, rofi,
 # dunst). GTK draws its widgets at whole factors only: from scale 2 on, GDK_SCALE does that
@@ -28,7 +28,7 @@ if [[ "$DF_GDK_SCALE" =~ ^[2-4]$ ]]; then
     export GDK_SCALE=$DF_GDK_SCALE GDK_DPI_SCALE=$DF_GDK_DPI_SCALE
 fi
 
-# Cursor theme drawn by `dotfiles apply` into ~/.icons/dotfiles (scripts/dotfiles-cursors)
+# Cursor theme drawn by `dotfiles apply` into ~/.local/share/icons/dotfiles (scripts/dotfiles-cursors)
 xrdb -merge <<< "Xcursor.size: $DF_CURSOR_SIZE_PX"
 export XCURSOR_SIZE=$DF_CURSOR_SIZE_PX
 export XCURSOR_THEME=dotfiles
