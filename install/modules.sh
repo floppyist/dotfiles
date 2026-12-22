@@ -57,9 +57,9 @@ M_STEPS[network]="network"
 
 M_TITLE[bluetooth]="Bluetooth"
 M_DESC[bluetooth]="BlueZ and the PipeWire Bluetooth plugin (headphones): the Bluetooth capsule, its \
-menu and Super+b."
+menu and Super+b. And settings that keep Xbox controllers connected."
 M_PKGS[bluetooth]="bluez libspa-bluetooth"
-M_STEPS[bluetooth]="services"
+M_STEPS[bluetooth]="btconf services"
 
 M_TITLE[laptop]="Laptop"
 M_DESC[laptop]="Brightness keys and capsule: brightnessctl, a udev rule that lets the group video set \

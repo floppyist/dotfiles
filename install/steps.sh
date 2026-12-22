@@ -4,11 +4,11 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
-    [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
+    [btconf]="Bluetooth settings"  [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
     [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"  [firewall]="Firewall"  [sunshine]="Sunshine"
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -127,6 +127,50 @@ run_font() {
     fc-cache -f "$FONT_DIR" >/dev/null 2>&1
     n=("$FONT_DIR"/*.ttf)
     say "installed ${#n[@]} fonts into $FONT_DIR"
+}
+
+# ── Bluetooth settings (bluetooth) ────────────────────────────────────────────────
+
+# Xbox controllers (Bluetooth LE) pair and then disconnect every two seconds with the defaults of BlueZ, at
+# least with the common Realtek RTL8761BU sticks. The settings are those of the xpadneo troubleshooting guide:
+# the controller wants identity information (Privacy), and short connection intervals keep the input fluent.
+# JustWorksRepairing: a controller that was paired elsewhere in between may pair again (bt-agent confirms it).
+BT_CONF=$SYSROOT/etc/bluetooth/main.conf
+BT_SETTINGS=(General:Privacy=device General:JustWorksRepairing=confirm LE:MinConnectionInterval=7
+    LE:MaxConnectionInterval=9 LE:ConnectionLatency=0 LE:ConnectionSupervisionTimeout=200)
+
+# main.conf with BT_SETTINGS -> stdout: replaces the line of a key, also a commented one, in its section
+bt_conf() {
+    printf '%s\n' "${BT_SETTINGS[@]}" | awk '
+        function rest(   k) { for (k in want) if (index(k, section SUBSEP) == 1) { print substr(k, length(section) + 2) " = " want[k]; delete want[k] } }
+        NR == FNR { i = index($0, ":"); e = index($0, "="); want[substr($0, 1, i - 1), substr($0, i + 1, e - i - 1)] = substr($0, e + 1); next }
+        /^\[/ { rest(); section = $0; gsub(/[][]|[ \t\r]+$/, "", section) }
+        {
+            key = $0; sub(/^#?[ \t]*/, "", key)
+            if (key ~ /^[A-Za-z]+[ \t]*=/) {
+                sub(/[ \t]*=.*/, "", key)
+                if ((section, key) in want) { print key " = " want[section, key]; delete want[section, key]; next }
+            }
+            print
+        }
+        END { rest() }' - "$BT_CONF"
+}
+
+plan_btconf() {
+    PLAN=()
+    [[ -r $BT_CONF ]] || { PLAN=("settings for Xbox controllers in $BT_CONF, once BlueZ is installed"); return 0; }
+    [[ $(bt_conf) == "$(<"$BT_CONF")" ]] && return 1
+    PLAN=("settings for Xbox controllers in $BT_CONF (without them they disconnect every few seconds)")
+}
+
+run_btconf() {
+    local new
+    [[ -r $BT_CONF ]] || { warn "$BT_CONF is missing: no settings for Xbox controllers"; return 0; }
+    new=$(bt_conf) && [[ -n $new ]] || return 1
+    [[ $new == "$(<"$BT_CONF")" ]] && { say "already set"; return 0; }
+    printf '%s\n' "$new" | as_root tee "$BT_CONF" >/dev/null || return 1
+    say "changed $BT_CONF (from the next start of Bluetooth: a restart now would cut the headphones off)"
+    need_reboot
 }
 
 # ── Services ──────────────────────────────────────────────────────────────────────
