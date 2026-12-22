@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=dotfiles
+Comment=The desktop of the dotfiles (i3)
+Exec=/usr/local/lib/dotfiles-greeter/session

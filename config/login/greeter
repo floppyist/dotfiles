@@ -1,0 +1,16 @@
+#!/bin/sh
+# LightDM runs this as the user lightdm. Without our login screen the plain GTK one: nobody is locked out.
+here=/usr/local/lib/dotfiles-greeter
+export XDG_CONFIG_HOME="$here"      # the theme: $here/dotfiles/theme.sh
+export XDG_DATA_HOME="$here/share"  # the font: $here/share/fonts
+if [ -z "${LANG:-}" ] && [ -r /etc/locale.conf ]; then
+	. /etc/locale.conf
+	export LANG
+fi
+layout=$(sed -n "s/^DF_KEYBOARD_LAYOUT='\{0,1\}\([a-z,]*\)'\{0,1\}\$/\1/p" "$here/dotfiles/theme.sh" 2>/dev/null)
+case $layout in
+	'' | auto) ;;
+	*) setxkbmap "$layout" ;;
+esac
+xset dpms 0 0 300
+"$here/dotfiles-greeter" || exec lightdm-gtk-greeter

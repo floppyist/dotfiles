@@ -1,0 +1,11 @@
+#!/bin/bash -l
+# The X11 session LightDM starts after the login: the same one startx runs on tty1.
+# LightDM writes ~/.xsession-errors; the output belongs to the other logs.
+state=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles
+mkdir -p "$state"
+exec > "$state/session.log" 2>&1
+rm -f ~/.xsession-errors ~/.xsession-errors.old
+# shellcheck source=/dev/null
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/shell/env.sh"
+[ -r "${XINITRC:-}" ] && exec bash "$XINITRC"
+exec dbus-run-session i3

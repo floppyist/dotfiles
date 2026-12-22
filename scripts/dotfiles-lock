@@ -155,8 +155,10 @@ def pam_check(user, password):
 BAR_COUNT = 48
 
 
-class Locker:
-    def __init__(self, ready_fd=None):
+class Look:
+    """What both screens share: the look, the input line and its keys (dotfiles-greeter: the login)."""
+
+    def __init__(self):
         load_theme()
         try:
             s = int(DF["SCALE_PCT"])
@@ -182,70 +184,11 @@ class Locker:
         self.shown_hl = "key"
         self.timers = {}
         self.windows = {}
-        self.ready_fd = ready_fd
-        self.locked = False
         self.display = Gdk.Display.get_default()
-        self.lock = GtkSessionLock.prepare_lock()
-        self.lock.connect("locked", self.on_locked)
-        self.lock.connect("finished", self.on_finished)
 
     # sizes from lock.sh: logical px (sway scales the surfaces per monitor)
     def px(self, v):
         return round(v * self.s)
-
-    def start(self):
-        self.lock.lock_lock()
-        for i in range(self.display.get_n_monitors()):
-            self.add_monitor(self.display.get_monitor(i))
-        self.display.connect("monitor-added", lambda _d, m: self.add_monitor(m))
-        self.display.connect("monitor-removed", lambda _d, m: self.remove_monitor(m))
-        GLib.timeout_add(1000 - int(time.time() * 1000) % 1000 + 5, self.tick)
-
-    def add_monitor(self, mon):
-        if mon in self.windows:
-            return
-        w = Gtk.Window()
-        area = Gtk.DrawingArea()
-        area.connect("draw", self.draw)
-        w.add(area)
-        w.connect("key-press-event", self.on_key)
-        w.connect("realize", lambda win: win.get_window().set_cursor(
-            Gdk.Cursor.new_from_name(self.display, "none")))
-        self.lock.new_surface(w, mon)
-        w.show_all()
-        self.windows[mon] = w
-
-    def remove_monitor(self, mon):
-        w = self.windows.pop(mon, None)
-        if w is not None:
-            w.destroy()
-
-    def on_locked(self, *_):
-        self.locked = True
-        flag = locked_flag()
-        try:
-            open(flag, "w").close()
-        except OSError:
-            pass
-        if self.ready_fd is not None:
-            try:
-                os.write(self.ready_fd, b"locked\n")
-                os.close(self.ready_fd)
-            except OSError:
-                pass
-            self.ready_fd = None
-
-    def on_finished(self, *_):
-        # the compositor refused (another locker holds it) or ended the lock
-        if not self.locked:
-            print("%s: the session could not be locked" % NAME, file=sys.stderr)
-            self.quit(2)
-        else:
-            self.quit(0)
-
-    def quit(self, rc):
-        self.rc = rc
-        Gtk.main_quit()
 
     # ── state, like i3lock-color's ──
     def frame(self):
@@ -345,21 +288,9 @@ class Locker:
         self.frame()
         pw = bytes(self.password)
         self.clear_input()
+        self.check(pw)
 
-        def work():
-            ok = pam_check(self.user, pw)
-            GLib.idle_add(self.verified, ok)
-        threading.Thread(target=work, daemon=True).start()
-
-    def verified(self, ok):
-        if ok:
-            self.lock.unlock_and_destroy()
-            for w in list(self.windows.values()):
-                w.destroy()
-            self.windows.clear()
-            self.display.sync()
-            self.quit(0)
-            return False
+    def wrong(self):
         keymap = Gdk.Keymap.get_for_display(self.display)
         mods = []
         if keymap.get_caps_lock_state():
@@ -370,7 +301,6 @@ class Locker:
         self.auth = "wrong"
         self.frame()
         self.timer("wrong", 2.0, self.clear_wrong)
-        return False
 
     def clear_wrong(self):
         self.auth = "idle"
@@ -428,6 +358,88 @@ class Locker:
             self.text(cr, self.modifiers, px(12), self.col["YELLOW_HI"], cx, mid + px(144))
         self.text(cr, self.greeter, px(13), self.col["MUTED"], cx, h - px(48))
         return True
+
+
+class Locker(Look):
+    def __init__(self, ready_fd=None):
+        super().__init__()
+        self.ready_fd = ready_fd
+        self.locked = False
+        self.lock = GtkSessionLock.prepare_lock()
+        self.lock.connect("locked", self.on_locked)
+        self.lock.connect("finished", self.on_finished)
+
+    def start(self):
+        self.lock.lock_lock()
+        for i in range(self.display.get_n_monitors()):
+            self.add_monitor(self.display.get_monitor(i))
+        self.display.connect("monitor-added", lambda _d, m: self.add_monitor(m))
+        self.display.connect("monitor-removed", lambda _d, m: self.remove_monitor(m))
+        GLib.timeout_add(1000 - int(time.time() * 1000) % 1000 + 5, self.tick)
+
+    def add_monitor(self, mon):
+        if mon in self.windows:
+            return
+        w = Gtk.Window()
+        area = Gtk.DrawingArea()
+        area.connect("draw", self.draw)
+        w.add(area)
+        w.connect("key-press-event", self.on_key)
+        w.connect("realize", lambda win: win.get_window().set_cursor(
+            Gdk.Cursor.new_from_name(self.display, "none")))
+        self.lock.new_surface(w, mon)
+        w.show_all()
+        self.windows[mon] = w
+
+    def remove_monitor(self, mon):
+        w = self.windows.pop(mon, None)
+        if w is not None:
+            w.destroy()
+
+    def on_locked(self, *_):
+        self.locked = True
+        flag = locked_flag()
+        try:
+            open(flag, "w").close()
+        except OSError:
+            pass
+        if self.ready_fd is not None:
+            try:
+                os.write(self.ready_fd, b"locked\n")
+                os.close(self.ready_fd)
+            except OSError:
+                pass
+            self.ready_fd = None
+
+    def on_finished(self, *_):
+        # the compositor refused (another locker holds it) or ended the lock
+        if not self.locked:
+            print("%s: the session could not be locked" % NAME, file=sys.stderr)
+            self.quit(2)
+        else:
+            self.quit(0)
+
+    def quit(self, rc):
+        self.rc = rc
+        Gtk.main_quit()
+
+    def check(self, pw):
+        def work():
+            ok = pam_check(self.user, pw)
+            GLib.idle_add(self.verified, ok)
+        threading.Thread(target=work, daemon=True).start()
+
+    def verified(self, ok):
+        if ok:
+            self.lock.unlock_and_destroy()
+            for w in list(self.windows.values()):
+                w.destroy()
+            self.windows.clear()
+            self.display.sync()
+            self.quit(0)
+            return False
+        self.wrong()
+        return False
 
 
 def runtime_dir():

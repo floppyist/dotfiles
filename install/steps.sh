@@ -4,7 +4,7 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel login autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
@@ -13,7 +13,7 @@ declare -A STEP_TITLE=(
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
-    [theme]="Theme"           [nvim]="Neovim plugins"      [autostart]="Start on login"
+    [theme]="Theme"           [nvim]="Neovim plugins"      [login]="Login screen"  [autostart]="Start on login"
     [network]="NetworkManager" [kernel]="Custom kernel"
     [dualboot]="Dual boot"    [othersys]="Second system"  [fixes]="Hardware fixes"
 )
@@ -24,9 +24,9 @@ unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
     [update]=12 [packages]=40 [upstream]=6 [font]=4 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
-    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
+    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [login]=1 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -1045,6 +1045,74 @@ nvim_headless() {
         sed -u -e 's/\x1b\[[0-9;]*m//g' -e '/Receiving objects\|Resolving deltas\|Counting objects\|Compressing objects\|Enumerating objects/d' |
         grep -v '^[[:space:]]*$'
     return "${PIPESTATUS[0]}"
+}
+
+# ── Login screen (login) ──────────────────────────────────────────────────────────
+
+# LightDM with our own greeter. It runs as the user lightdm, who cannot read anybody's home: the programs, the
+# font and the colors are copied to LOGIN_DIR.
+LOGIN_DIR=$SYSROOT/usr/local/lib/dotfiles-greeter
+LOGIN_FONT=${XDG_DATA_HOME:-$HOME/.local/share}/fonts/JetBrainsMonoNerdFont/JetBrainsMonoNerdFont-Regular.ttf
+LOGIN_THEME=${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh
+
+# "MODE SOURCE TARGET" of every file
+login_files() {
+    printf '%s\n' \
+        "755 $DOTFILES/scripts/dotfiles-greeter $LOGIN_DIR/dotfiles-greeter" \
+        "644 $DOTFILES/scripts/dotfiles-lock $LOGIN_DIR/dotfiles-lock" \
+        "755 $DOTFILES/config/login/greeter $LOGIN_DIR/greeter" \
+        "755 $DOTFILES/config/login/session $LOGIN_DIR/session" \
+        "644 $DOTFILES/config/login/greeter.desktop $SYSROOT/usr/share/xgreeters/dotfiles-greeter.desktop" \
+        "644 $DOTFILES/config/login/session.desktop $SYSROOT/usr/share/xsessions/dotfiles.desktop" \
+        "644 $DOTFILES/config/login/lightdm.conf $SYSROOT/etc/lightdm/lightdm.conf.d/50-dotfiles.conf"
+    [[ -r $LOGIN_FONT ]] && printf '%s\n' "644 $LOGIN_FONT $LOGIN_DIR/share/fonts/${LOGIN_FONT##*/}"
+}
+
+# The lines of the theme the login screen reads
+login_theme() {
+    grep -E '^DF_(BG|OVERLAY|FG|SUBTLE|MUTED|ACCENT|RED|RED_HI|YELLOW_HI|FONT|SCALE_PCT|KEYBOARD_LAYOUT)=' "$LOGIN_THEME" 2>/dev/null
+}
+
+login_current() {
+    local mode src dst
+    while read -r mode src dst; do same_file "$src" "$dst" || return 1; done < <(login_files)
+    [[ $(login_theme) == "$(cat "$LOGIN_DIR/dotfiles/theme.sh" 2>/dev/null)" ]]
+}
+
+plan_login() {
+    PLAN=()
+    login_current || PLAN+=("the login screen: programs, font and colors in ${LOGIN_DIR#"$SYSROOT"}, LightDM's settings in lightdm.conf.d")
+    svc_enabled lightdm || PLAN+=("enable the service lightdm: from the next boot the login screen instead of the text login (that one stays on Ctrl+Alt+F1)")
+    (( ${#PLAN[@]} ))
+}
+
+run_login() {
+    local mode src dst _
+    [[ $DISTRO == void ]] || { warn "Login screen: only set up on Void"; return 0; }
+    svc_exists lightdm || { warn "LightDM is not installed"; return 1; }
+    if ! login_current; then
+        while read -r mode src dst; do
+            as_root install -D -m"$mode" "$src" "$dst" </dev/null || return 1
+        done < <(login_files)
+        as_root mkdir -p "$LOGIN_DIR/dotfiles" || return 1
+        login_theme | as_root tee "$LOGIN_DIR/dotfiles/theme.sh" >/dev/null || return 1
+        as_root chmod 644 "$LOGIN_DIR/dotfiles/theme.sh" || return 1
+        say "installed the login screen in $LOGIN_DIR"
+    fi
+    if ! svc_enabled lightdm; then
+        # runit starts a new service within 5 s and would switch to the login screen in the middle of this
+        # session: the file `down` holds it back until runit has taken the service in
+        as_root touch "$SV_DIR/lightdm/down" || return 1
+        svc_enable lightdm || return 1
+        for _ in {1..20}; do
+            as_root sv status "$RUNSV_DIR/lightdm" 2>/dev/null | grep -q '^down: ' && break
+            sleep 0.5
+        done
+        as_root rm -f "$SV_DIR/lightdm/down" || return 1
+        say "enabled lightdm (from the next boot)"
+        need_reboot
+    fi
+    return 0
 }
 
 # ── Start the desktop on login ────────────────────────────────────────────────────

@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""dotfiles-greeter: the login screen (LightDM greeter, X11) in the look of the lock screen.
+
+usage: dotfiles-greeter [--demo]
+
+  --demo   without LightDM, for looking at it: the password is "demo", nothing is started
+
+Enter logs in. Up and Down choose another user if there are several. F11 restarts and F12 shuts down, each
+pressed twice. The login starts the session "dotfiles" (config/login/session).
+
+`./install.sh modules login` copies it with dotfiles-lock, the font and the theme below /usr/local: at the login
+nobody's home directory is readable. After a new accent color or font, run that again.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import pwd
+import socket
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+SESSION = "dotfiles"
+AGAIN_S = 3
+
+
+def load_look():
+    """scripts/dotfiles-lock as a module, with GTK for X11."""
+    loader = importlib.machinery.SourceFileLoader("dotfiles_lock", os.path.join(HERE, "dotfiles-lock"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
+    import cairo
+    module.Gdk, module.GLib, module.Gtk, module.cairo = Gdk, GLib, Gtk, cairo
+    return module
+
+
+sys.dont_write_bytecode = True
+look = load_look()
+Gdk, GLib, Gtk = look.Gdk, look.GLib, look.Gtk
+
+
+class Demo:
+    """Stands in for LightDM."""
+    power = {"restart": print, "shutdown": print}
+
+    def __init__(self, screen):
+        self.screen = screen
+
+    def login(self, _user, password):
+        GLib.timeout_add(600, lambda: self.screen.answer(password == b"demo") and False)
+
+    def start(self):
+        print("logged in")
+        Gtk.main_quit()
+
+
+class LightDM:
+    def __init__(self, screen):
+        import gi
+        gi.require_version("LightDM", "1")
+        from gi.repository import LightDM as api
+        self.api, self.screen, self.password = api, screen, None
+        self.power = {}
+        if api.get_can_restart():
+            self.power["restart"] = api.restart
+        if api.get_can_shutdown():
+            self.power["shutdown"] = api.shutdown
+        self.greeter = api.Greeter()
+        self.greeter.connect("show-prompt", self.on_prompt)
+        self.greeter.connect("show-message", lambda _g, text, _kind: screen.notify(text))
+        self.greeter.connect("authentication-complete", self.on_complete)
+        self.greeter.connect_to_daemon_sync()
+
+    def login(self, user, password):
+        self.password = password
+        if self.greeter.get_in_authentication():
+            self.greeter.cancel_authentication()
+        self.greeter.authenticate(user)
+
+    def on_prompt(self, _greeter, _text, _kind):
+        # the first question is the password; PAM modules that ask for more get nothing
+        answer, self.password = self.password or b"", None
+        self.greeter.respond(answer.decode("utf-8", "surrogateescape"))
+
+    def on_complete(self, greeter):
+        self.password = None
+        self.screen.answer(greeter.get_is_authenticated())
+
+    def start(self):
+        self.greeter.start_session_sync(SESSION)
+
+
+def users():
+    """People: regular ids with a shell to log in to."""
+    names = [u.pw_name for u in pwd.getpwall()
+             if 1000 <= u.pw_uid < 60000 and os.path.basename(u.pw_shell) not in ("nologin", "false", "")]
+    return names or ["root"]
+
+
+class Screen(look.Look):
+    def __init__(self, demo):
+        super().__init__()
+        self.users = users()
+        self.notice, self.armed = "", None
+        self.choose(0)
+        self.backend = Demo(self) if demo else LightDM(self)
+
+    def choose(self, step):
+        i = self.users.index(self.user) if self.user in self.users else 0
+        self.user = self.users[(i + step) % len(self.users)]
+        self.greeter = "\U000F0004  %s@%s  \u00b7  login" % (self.user, socket.gethostname())
+
+    # ── the window: one over all monitors (there is no window manager), an area per monitor ──
+    def start(self):
+        self.window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.window.set_decorated(False)
+        self.window.connect("key-press-event", self.on_key)
+        self.window.connect("draw", self.background)
+        self.window.set_app_paintable(True)
+        self.fixed = Gtk.Fixed()
+        self.window.add(self.fixed)
+        self.arrange()
+        self.window.show_all()
+        window = self.window.get_window()
+        window.set_cursor(Gdk.Cursor.new_for_display(self.display, Gdk.CursorType.BLANK_CURSOR))
+        window.focus(Gdk.CURRENT_TIME)
+        screen = self.window.get_screen()
+        screen.connect("monitors-changed", lambda _s: self.arrange())
+        screen.connect("size-changed", lambda _s: self.arrange())
+        self.tick()
+
+    def arrange(self):
+        for area in self.windows.values():
+            area.destroy()
+        self.windows = {}
+        right = bottom = 1
+        for i in range(self.display.get_n_monitors()):
+            g = self.display.get_monitor(i).get_geometry()
+            right, bottom = max(right, g.x + g.width), max(bottom, g.y + g.height)
+            if (g.x, g.y) in self.windows:      # mirrored
+                continue
+            area = Gtk.DrawingArea()
+            area.set_size_request(g.width, g.height)
+            area.connect("draw", self.draw)
+            self.fixed.put(area, g.x, g.y)
+            self.windows[(g.x, g.y)] = area
+        self.window.move(0, 0)
+        self.window.resize(right, bottom)
+        self.fixed.show_all()
+
+    def background(self, _window, cr):
+        cr.set_source_rgb(*self.col["BG"])
+        cr.paint()
+        return False
+
+    def tick(self):
+        # without a window manager another window (a crashed one, a tooltip) could keep the keys
+        if self.window.get_window() and not self.window.has_toplevel_focus():
+            self.window.get_window().focus(Gdk.CURRENT_TIME)
+        return super().tick()
+
+    # ── keys ──
+    def on_key(self, window, event):
+        action = {Gdk.KEY_F11: "restart", Gdk.KEY_F12: "shutdown"}.get(event.keyval)
+        if action:
+            self.power_key(action)
+            return True
+        if event.keyval in (Gdk.KEY_Up, Gdk.KEY_Down) and self.auth != "verify" and len(self.users) > 1:
+            self.clear_input()
+            self.choose(1 if event.keyval == Gdk.KEY_Down else -1)
+            self.frame()
+            return True
+        self.notify("")
+        return super().on_key(window, event)
+
+    def power_key(self, action):
+        if action not in self.backend.power:
+            return
+        if self.armed != action:
+            self.notify("F11 again: restart" if action == "restart" else "F12 again: shut down")
+            self.armed = action
+            return
+        try:
+            self.backend.power[action]()
+        except GLib.Error as error:
+            self.notify(error.message)
+
+    def notify(self, text):
+        self.notice, self.armed = text, None
+        self.timer("notice", AGAIN_S if text else None, lambda: self.notify(""))
+        self.frame()
+
+    # ── login ──
+    def check(self, pw):
+        self.backend.login(self.user, pw)
+
+    def answer(self, ok):
+        if not ok:
+            self.wrong()
+            return
+        try:
+            self.backend.start()
+        except GLib.Error as error:
+            self.auth = "idle"
+            self.notify("the session did not start: %s" % error.message)
+
+    # ── drawing: the lock screen's, plus the line for the power keys and messages ──
+    def draw(self, area, cr):
+        super().draw(area, cr)
+        w, h, px = area.get_allocated_width(), area.get_allocated_height(), self.px
+        if self.notice and self.auth == "idle":
+            self.text(cr, self.notice, px(14), self.col["YELLOW_HI"], w / 2, h / 2 + px(116))
+        hints = [t for k, t in (("restart", "F11 restart"), ("shutdown", "F12 shut down")) if k in self.backend.power]
+        if len(self.users) > 1:
+            hints.insert(0, "\u2191\u2193 user")
+        self.text(cr, "    ".join(hints), px(11), self.col["MUTED"], w / 2, h - px(22))
+        return True
+
+
+def main(argv):
+    if "-h" in argv or "--help" in argv:
+        print(__doc__.strip())
+        return 0
+    if not Gtk.init_check(None)[0]:
+        print("dotfiles-greeter: no display", file=sys.stderr)
+        return 1
+    Screen("--demo" in argv).start()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

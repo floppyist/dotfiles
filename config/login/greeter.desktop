@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=dotfiles
+Comment=Login screen in the look of the lock screen
+Exec=/usr/local/lib/dotfiles-greeter/greeter

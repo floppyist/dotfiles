@@ -410,6 +410,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Dual boot** (experimental; on when another system is found) | with GRUB: `os-prober ntfs-3g`; for a second Linux also `gnupg`, for Windows `dosfstools wimlib` | sets `GRUB_DISABLE_OS_PROBER=false`, makes the boot menu again and checks that Windows or another Linux is in it; notes on Fast Startup, the clock and the boot order, see [Dual boot](#dual-boot) |
 | **Hardware fixes** (on when this machine needs one) | none | kernel parameters for special hardware, chosen in a screen of their own, see [Hardware fixes](#hardware-fixes) |
 | **Custom kernel** (experimental; off by default; Void only) | `base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut` | builds and installs a kernel for this machine, see [Custom kernel](#custom-kernel) |
+| **Login screen** (Void, X11) | `lightdm lightdm-gtk-greeter liblightdm-gobject` | `dotfiles-greeter`: the login in the look of the lock screen (Enter logs in, F11 restarts, F12 shuts down), copied to `/usr/local/lib/dotfiles-greeter` with font and colors: run the module again after changing them. Look at it: `dotfiles-greeter --demo`. The text login stays on Ctrl+Alt+F1; undo: `sudo rm /var/service/lightdm` |
 | **Start the desktop on login** | | `start-session` after logging in on tty1: `startx` or `start-sway`, as `session` says |
 
 Minimum versions: i3 4.22, sway 1.10 (HDR: 1.12), waybar 0.12, polybar 3.6, picom 12 (uses the `rules` syntax), rofi 1.7, dunst 1.9, scrot 1.7,

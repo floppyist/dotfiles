@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel login autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -191,6 +191,13 @@ Nothing that is installed gets replaced. It becomes the default entry of the boo
 Takes 10 to 40 minutes and needs about 8 GB; not part of the complete installation. Plug in the devices you use first: a module that is not loaded is left out. Void Linux only."
 M_PKGS[kernel]="base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut"
 M_STEPS[kernel]="kernel"
+
+M_TITLE[login]="Login screen"
+M_DESC[login]="LightDM with a login screen that looks like the lock screen, instead of the text login on tty1 \
+(which stays on Ctrl+Alt+F1). Enter logs in, F11 restarts, F12 shuts down. It starts the X11 session. The colors \
+and the font are copied: run this module again after changing them. Void only."
+M_PKGS[login]="lightdm lightdm-gtk-greeter liblightdm-gobject"
+M_STEPS[login]="login"
 
 M_TITLE[autostart]="Start the desktop on login"
 M_DESC[autostart]="Logging in on tty1 starts the desktop (start-session from ~/.bash_profile: X11 or \
@@ -387,6 +394,9 @@ mods_default() {
     [[ $INIT == openrc ]] && { SEL[zram]=0;     M_OFF[zram]="not on OpenRC"; }
     [[ $LIBC == glibc && $ARCH == x86_64* ]] || { SEL[discord]=0; M_OFF[discord]="x86_64 with glibc only"; }
     [[ $DISTRO == void ]] || { SEL[firewall]=0; M_OFF[firewall]="Void only"; }
+    [[ $DISTRO == void ]] || { SEL[login]=0; M_OFF[login]="Void only"; }
+    [[ -n $DM && $DM != lightdm ]] && { SEL[login]=0; M_OFF[login]="uses $DM"; }
+    [[ ${SESSION:-x11} == wayland ]] && { SEL[login]=0; M_OFF[login]="X11 only"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"
     # remote control: likewise
