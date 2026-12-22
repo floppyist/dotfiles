@@ -142,8 +142,8 @@ M_PKGS[streaming]="obs"
 M_STEPS[streaming]="sunshine links"
 
 M_TITLE[firewall]="Firewall"
-M_DESC[firewall]="nftables: outgoing everything, incoming only answers, ping, DHCP, SSH (port 22) and, from \
-the home network, Steam (Remote Play, game transfers) and Sunshine. Docker containers reach the network, nothing \
+M_DESC[firewall]="nftables: outgoing everything, incoming only answers, ping, DHCP and, from \
+the home network, SSH, Steam (Remote Play, game transfers) and Sunshine. Docker containers reach the network, nothing \
 new from outside reaches them. An /etc/nftables.conf that is there already is kept as a copy \
 (nftables.conf.before-dotfiles). Void only: other distributions bring their own (ufw, firewalld)."
 M_PKGS[firewall]="nftables"

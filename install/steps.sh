@@ -566,7 +566,7 @@ plan_firewall() {
         return 0
     fi
     if ! same_file "$NFT_SRC" "$NFT_CONF"; then
-        PLAN+=("firewall rules ${NFT_CONF#"$SYSROOT"}: incoming only SSH, ping, and Steam and Sunshine from the home network")
+        PLAN+=("firewall rules ${NFT_CONF#"$SYSROOT"}: incoming only ping, and SSH, Steam and Sunshine from the home network")
         [[ -e $NFT_CONF ]] && PLAN+=("keep the rules that are there as ${NFT_CONF#"$SYSROOT"}.before-dotfiles")
     fi
     svc_enabled nftables || PLAN+=("enable the service nftables (now and at every boot)")
