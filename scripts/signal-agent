@@ -43,6 +43,8 @@ STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or HOME + "/.local/sta
 STATE = os.path.join(STATE_DIR, "state.json")
 LOG = os.path.join(STATE_DIR, "log")
 SIGNAL = shutil.which("signal-cli") or HOME + "/.local/bin/signal-cli"
+# the native build takes ASCII for its output whatever the locale says ("?" instead of the QR code)
+SIGNAL_CMD = [SIGNAL, "-Dstdout.encoding=UTF-8", "-Dstdin.encoding=UTF-8", "-Dfile.encoding=UTF-8"]
 PI = os.environ.get("SIGNAL_AGENT_PI", "pi")
 DIR = HOME + "/workspace" if os.path.isdir(HOME + "/workspace") else HOME
 MAX_AGE = 600           # seconds: older messages are not carried out
@@ -150,7 +152,7 @@ class Child:
 
 class Signal(Child):
     def __init__(self, account, events):
-        super().__init__("signal-cli", [SIGNAL, "-a", account, "jsonRpc", "--ignore-attachments", "--ignore-stories",
+        super().__init__("signal-cli", [*SIGNAL_CMD, "-a", account, "jsonRpc", "--ignore-attachments", "--ignore-stories",
                                         "--ignore-avatars", "--ignore-stickers"], events)
 
     @staticmethod
@@ -462,7 +464,7 @@ def cmd_run():
 
 
 def accounts():
-    r = subprocess.run([SIGNAL, "-o", "json", "listAccounts"], capture_output=True, text=True, check=False)
+    r = subprocess.run([*SIGNAL_CMD, "-o", "json", "listAccounts"], capture_output=True, text=True, check=False)
     try:
         return json.loads(r.stdout or "[]")
     except ValueError:
@@ -479,7 +481,7 @@ def cmd_setup():
     if not accounts():
         print("On the phone: Signal > Settings > Linked devices > Link new device, then scan this code.\n"
               "When it asks: do NOT transfer the message history.\n", flush=True)
-        if subprocess.run([SIGNAL, "link", "-n", "PC-Agent"], check=False).returncode:
+        if subprocess.run([*SIGNAL_CMD, "link", "-n", "PC-Agent"], check=False).returncode:
             return "Linking failed (the code is only valid for a short time): run it again"
     acc = accounts()
     if len(acc) != 1:
@@ -525,7 +527,7 @@ def cmd_remove():
         os.kill(int(pid), signal.SIGTERM)
         time.sleep(3)
     for a in accounts():
-        subprocess.run([SIGNAL, "-a", a.get("number") or a.get("aci"), "deleteLocalAccountData", "--ignore-registered"],
+        subprocess.run([*SIGNAL_CMD, "-a", a.get("number") or a.get("aci"), "deleteLocalAccountData", "--ignore-registered"],
                        check=False)
     shutil.rmtree(STATE_DIR, ignore_errors=True)
     print("Removed here. On the phone: Signal > Settings > Linked devices, remove \"PC-Agent\", and delete the group.")
