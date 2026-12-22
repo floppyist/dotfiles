@@ -67,7 +67,7 @@ FIXED = {
 }
 # Script modules: (font index of the text, padding cells in font 0). Width from the slot file.
 SLOTS = {
-    "music": (1, 2), "ai": (0, 2), "wlan": (0, 2), "ip": (0, 2), "vpn": (0, 2),
+    "music": (1, 2), "ai": (0, 3), "wlan": (0, 2), "ip": (0, 2), "vpn": (0, 2),
     "bluetooth": (0, 2), "battery": (0, 0), "volume": (0, 2), "updates": (0, 2),
 }
 TRAY_PADDING_CELLS = 2      # [module/tray] format-padding = 1
