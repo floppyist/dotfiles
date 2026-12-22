@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Screenshot (Print) or selected region (Shift+Print).
+# Screenshot (Print) or selected region (Shift+Print, Win+Shift+S).
 # Saved as <screenshot_dir>/screenshot_NNN.png (dotfiles.conf; auto = the pictures folder) and
 # copied to the clipboard. X11: scrot + xclip; sway: grim (one capture per monitor, each in its
 # own resolution) + wl-copy. The full screenshot on sway is every monitor in one picture (grim

@@ -121,6 +121,7 @@ bindsym --locked XF86MonBrightnessDown exec ~/.local/bin/polybar-backlight.sh do
 # Screenshots: full screen / selected region (both also copied to the clipboard)
 bindsym Print exec ~/.local/bin/screenshot.sh
 bindsym Shift+Print exec ~/.local/bin/screenshot.sh --select
+bindsym Mod4+Shift+s exec ~/.local/bin/screenshot.sh --select
 
 # ── Resize mode ────────────────────────────────────────────────────────────────
 bindsym $mod+r mode "resize"
