@@ -17,6 +17,7 @@ if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v dbus-update-activation-environment
         SWAYSOCK XCURSOR_THEME XCURSOR_SIZE DISPLAY 2>/dev/null
 fi
 "$HERE/polybar-backlight.sh" --restore >/dev/null 2>&1
+setsid -f "$HERE/polybar-backlight.sh" --refresh >/dev/null 2>&1
 
 running() { pgrep -u "$UID" -x "$1" >/dev/null; }
 

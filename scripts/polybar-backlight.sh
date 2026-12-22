@@ -6,6 +6,7 @@
 #        polybar-backlight.sh --check     after a monitor change: the built-in panel comes back
 #                                         on when it was off and is the only monitor now
 #        polybar-backlight.sh --restore   at login: the built-in panel back on, if it was off
+#        polybar-backlight.sh --refresh   at login: external monitors (DDC/CI) once more for the bar
 #
 # A press moves 5 % (at least one level of the device: some have only 8 or 16) and glides there
 # within 0.1 s; the capsule and the on-screen bar follow the glide. A held key repeats: X repeats
@@ -416,6 +417,15 @@ if (( DDC )); then
             private_run && rm -f "$RUN/backlight-ddc.buses" "$RUN/backlight-ddc.value"
             ;;
         --restore) ;;
+        --refresh)
+            # The bar asks only once, at its start. Right after a cold start that can come to
+            # nothing, and the module stayed empty until the first key press.
+            private_run || exit 1
+            for _ in {1..5}; do
+                sleep 4
+                ddc_get && { capsule "$(field "$VAL%")"; break; }
+            done
+            ;;
         *)
             private_run && ddc_get && field "$VAL%" || echo ""
             ;;
@@ -432,6 +442,7 @@ case "${1:-}" in
         (( MAX >= 100 )) && [[ -w $SYSFS/brightness ]] && GLIDE=1
         press "$1"
         ;;
+    --refresh) ;;
     --check|--restore)
         [[ -e $OFF_FILE ]] || exit 0
         if [[ $1 == --check ]]; then

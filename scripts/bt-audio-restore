@@ -5,6 +5,9 @@
 # back nobody connects A2DP again, so everything plays in call quality. For every connected
 # audio device: connect A2DP if it is missing, then switch the card from the headset profile to
 # the best A2DP one, unless a program records from its microphone (a call).
+# Then the headphones become the default output: WirePlumber prefers them by itself, but not over an
+# output chosen explicitly before, and Sunshine leaves such a choice behind after every stream
+# (sound went to the mainboard's digital output while the headphones were connected).
 # session-start runs it in the background after starting WirePlumber.
 set -u
 
@@ -59,5 +62,12 @@ for mac in $(bluetoothctl devices Connected 2>/dev/null | awk '{print $2}'); do
     if [[ $active == headset-head-unit* && " $profiles " == *" a2dp-sink "* ]] && ! recording "$mac"; then
         pactl set-card-profile "$card" a2dp-sink
     fi
+
+    # the output appears a moment after the profile
+    for _ in {1..10}; do
+        sink=$(pactl list short sinks 2>/dev/null | awk -v s="bluez_output.${mac//:/_}" 'index($2, s) == 1 { print $2; exit }')
+        [[ -n $sink ]] && { pactl set-default-sink "$sink"; break; }
+        sleep 1
+    done
 done
 exit 0
