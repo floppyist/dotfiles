@@ -4,12 +4,12 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
-    [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"
+    [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"  [firewall]="Firewall"
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [docker]=2 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [firewall]=1 [docker]=2 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -548,6 +548,46 @@ run_zram() {
         as_root install -D -m644 "$DOTFILES/config/sysctl/99-zram.conf" "$ZRAM_SYSCTL" || return 1
         as_root sysctl -q -p "$ZRAM_SYSCTL" 2>&1
         say "installed $ZRAM_SYSCTL (vm.swappiness = 100, vm.page-cluster = 0)"
+    fi
+    return 0
+}
+
+# ── Firewall (firewall) ───────────────────────────────────────────────────────────
+
+NFT_SRC=$DOTFILES/config/nftables/nftables.conf
+NFT_CONF=$SYSROOT/etc/nftables.conf
+
+plan_firewall() {
+    PLAN=()
+    if [[ $DISTRO != void ]]; then
+        PLAN=("! only set up on Void: use the firewall of the distribution")
+        return 0
+    fi
+    if ! same_file "$NFT_SRC" "$NFT_CONF"; then
+        PLAN+=("firewall rules ${NFT_CONF#"$SYSROOT"}: incoming only SSH, ping and Steam from the home network")
+        [[ -e $NFT_CONF ]] && PLAN+=("keep the rules that are there as ${NFT_CONF#"$SYSROOT"}.before-dotfiles")
+    fi
+    svc_enabled nftables || PLAN+=("enable the service nftables (now and at every boot)")
+    (( ${#PLAN[@]} ))
+}
+
+run_firewall() {
+    [[ $DISTRO == void ]] || { warn "Firewall: only set up on Void"; return 0; }
+    if ! same_file "$NFT_SRC" "$NFT_CONF"; then
+        # an error in the rules shows before anything is replaced
+        as_root nft -c -f "$NFT_SRC" 2>&1 || { warn "Firewall: the kernel does not take the rules (new kernel? restart first)"; return 1; }
+        # the first copy stays: it is the one from before this installer
+        if [[ -e $NFT_CONF && ! -e $NFT_CONF.before-dotfiles ]]; then
+            as_root cp -p -- "$NFT_CONF" "$NFT_CONF.before-dotfiles" || return 1
+        fi
+        as_root install -D -m644 "$NFT_SRC" "$NFT_CONF" || return 1
+        as_root nft -f "$NFT_CONF" 2>&1 || return 1
+        say "installed and loaded $NFT_CONF"
+    fi
+    if ! svc_enabled nftables; then
+        svc_exists nftables || { warn "Service nftables is not installed"; return 1; }
+        svc_enable nftables || return 1
+        say "enabled nftables"
     fi
     return 0
 }

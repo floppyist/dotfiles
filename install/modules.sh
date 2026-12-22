@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools containers dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools firewall containers dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -125,6 +125,14 @@ M_TITLE[tools]="Tools"
 M_DESC[tools]="htop (in Rofi as a floating window) and xdg-utils (opens files and links with the \
 right program)."
 M_PKGS[tools]="htop xdg-utils"
+
+M_TITLE[firewall]="Firewall"
+M_DESC[firewall]="nftables: outgoing everything, incoming only answers, ping, DHCP, SSH (port 22) and, from \
+the home network, Steam (Remote Play, game transfers). Docker containers reach the network, nothing \
+new from outside reaches them. An /etc/nftables.conf that is there already is kept as a copy \
+(nftables.conf.before-dotfiles). Void only: other distributions bring their own (ufw, firewalld)."
+M_PKGS[firewall]="nftables"
+M_STEPS[firewall]="firewall"
 
 M_TITLE[containers]="Containers"
 M_DESC[containers]="Docker with Compose and Buildx, for programs that come as containers (a local AI \
@@ -331,6 +339,7 @@ mods_default() {
     [[ -n $BACKLIGHT ]]  && { SEL[monitor]=0;   M_OFF[monitor]="laptop (has a backlight)"; }
     [[ -n $DM ]]         && { SEL[autostart]=0; M_OFF[autostart]="uses $DM"; }
     [[ $INIT == openrc ]] && { SEL[zram]=0;     M_OFF[zram]="not on OpenRC"; }
+    [[ $DISTRO == void ]] || { SEL[firewall]=0; M_OFF[firewall]="Void only"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"
     DUAL_TARGET="" DUAL_DISK="" WIN_ISO=""

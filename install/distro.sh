@@ -342,7 +342,7 @@ apk_community_on() {
 }
 
 # ── Services ──────────────────────────────────────────────────────────────────────
-# Logical names: dbus elogind bluetooth networkmanager udev docker. svc_name -> _SN (empty: the init
+# Logical names: dbus elogind bluetooth networkmanager udev docker nftables. svc_name -> _SN (empty: the init
 # system has it always, nothing to enable)
 
 svc_name() {
@@ -350,7 +350,7 @@ svc_name() {
     case $INIT:$1 in
         runit:dbus) _SN=dbus ;; runit:elogind) _SN=elogind ;; runit:bluetooth) _SN=bluetoothd ;;
         runit:networkmanager) _SN=NetworkManager ;;
-        *:docker) _SN=docker ;;
+        *:docker) _SN=docker ;; runit:nftables) _SN=nftables ;;
         systemd:bluetooth) _SN=bluetooth ;; systemd:networkmanager) _SN=NetworkManager ;;
         openrc:dbus) _SN=dbus ;; openrc:elogind) _SN=elogind ;; openrc:bluetooth) _SN=bluetooth ;;
         openrc:networkmanager) _SN=networkmanager ;; openrc:udev) _SN=udev ;;
