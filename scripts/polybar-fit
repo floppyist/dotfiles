@@ -226,6 +226,18 @@ def polybar_pid_from_ancestors():
     return 0
 
 
+def user_bars():
+    """The running bars of this user."""
+    pids = []
+    for p in os.listdir("/proc"):
+        try:
+            if p.isdigit() and proc_comm(int(p)) in BARS and os.stat(f"/proc/{p}").st_uid == os.getuid():
+                pids.append(int(p))
+        except OSError:
+            pass        # ended meanwhile
+    return pids
+
+
 def polybar_action(pid, module, op):
     try:
         r = subprocess.run(["polybar-msg", "-p", str(pid), "action", f"#{module}.module_{op}"],
@@ -922,9 +934,13 @@ def main_daemon():
 
 
 def main_toggle_date():
+    # polybar starts click commands detached: then the bar is not among the ancestors
     pid = polybar_pid_from_ancestors()
-    if not pid:
-        return 1
+    pids = [pid] if pid else user_bars()
+    return max([toggle_date(p) for p in pids], default=1)
+
+
+def toggle_date(pid):
     statedir = statedir_for(pid)
     if statedir and os.path.isdir(statedir):
         fd = os.open(os.path.join(statedir, "toggle-date"),
@@ -940,8 +956,7 @@ def main_toggle_date():
 
 
 def main_explain(arg=""):
-    pids = [int(p) for p in os.listdir("/proc") if p.isdigit() and proc_comm(int(p)) in BARS
-            and os.stat(f"/proc/{p}").st_uid == os.getuid()]
+    pids = user_bars()
     if arg.isdigit() and int(arg) in pids:
         pids = [int(arg)]
     if not pids:

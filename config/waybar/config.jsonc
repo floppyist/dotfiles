@@ -66,7 +66,10 @@
         "format": " {} ",
         "tooltip": false,
         "on-click": "~/.local/bin/polybar-music.sh --click",
-        "on-click-right": "playerctl next"
+        "on-click-right": "playerctl next",
+        "on-scroll-up": "~/.local/bin/polybar-music.sh --seek 5+",
+        "on-scroll-down": "~/.local/bin/polybar-music.sh --seek 5-",
+        "smooth-scrolling-threshold": 2
     },
 
     // ── net: wifi + ip + vpn + bluetooth ───────────────────────────────────────

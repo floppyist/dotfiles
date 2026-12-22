@@ -7,6 +7,8 @@
 #
 # polybar-music.sh --click: play/pause, or as a guest in Muxy a vote to skip the host's song (the
 # host decides by its rules: alone at once, else when the majority has voted).
+# polybar-music.sh --seek 5+|5-: the mouse wheel, seconds forward or back in the song shown (not as a
+# guest: the host's song).
 #
 # Track titles come from websites (browser MPRIS) and media files, so they are untrusted:
 # - they go through polybar_safe (lib/polybar.sh).
@@ -66,6 +68,20 @@ if [[ ${1:-} == --click ]]; then
     exit 0
 fi
 
+# the player the capsule shows, for --seek (only in a private runtime directory)
+PLAYER_FILE=""
+[[ -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR ]] && PLAYER_FILE=$XDG_RUNTIME_DIR/polybar-music.player
+
+if [[ ${1:-} == --seek ]]; then
+    [[ ${2:-} =~ ^[0-9]{1,3}[+-]$ ]] || exit 2
+    host_song && exit 0
+    player=""
+    [[ -n $PLAYER_FILE ]] && read -r player 2>/dev/null < "$PLAYER_FILE"
+    # (a player that has just closed: the one playerctl picks)
+    [[ $player =~ ^[A-Za-z0-9._-]+$ ]] && playerctl -p "$player" position "$2" 2>/dev/null && exit 0
+    exec playerctl position "$2"
+fi
+
 # polybar_safe, truncate (next to this script, also without ~/.local/bin in PATH)
 # shellcheck source=lib/polybar.sh
 . "$(dirname "$(readlink -f "$0")")/lib/polybar.sh" || exit 1
@@ -120,7 +136,7 @@ show() {
 # whitespace), so a player without position or length (Firefox) shifted its title out of place.
 SEP=$'\x1f'
 declare -A p_status p_pos p_len p_title p_seq
-seq=0 best_player=""
+seq=0 best_player="" told_player="-"
 
 show_host() {
     local status pos len at title now=${EPOCHREALTIME//[.,]/}
@@ -174,6 +190,10 @@ refresh() {
         return 0
     fi
     choose
+    if [[ $best_player != "$told_player" ]]; then
+        told_player=$best_player
+        [[ -n $PLAYER_FILE ]] && printf '%s\n' "$best_player" > "$PLAYER_FILE"
+    fi
     if [[ -n $best_player ]]; then
         blank_wait=0
         show "${p_status[$best_player]}" "${p_pos[$best_player]}" "${p_len[$best_player]}" "${p_title[$best_player]}"
