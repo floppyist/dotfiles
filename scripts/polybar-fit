@@ -266,7 +266,7 @@ class XWindowAttributes(ctypes.Structure):
                 ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p)]
 
 
-IS_VIEWABLE = 2
+IS_UNMAPPED = 0
 SUBSTRUCTURE_NOTIFY = 1 << 19
 STRUCTURE_NOTIFY = 1 << 17
 CONFIGURE_NOTIFY = 22
@@ -386,7 +386,8 @@ class X:
         n = 0
         for c in self.children(self.bar) if self.bar else []:
             a = self.attrs(c)
-            if a and a.map_state == IS_VIEWABLE:
+            # not "viewable": in fullscreen i3 hides the whole bar, and nothing tells us when it is back
+            if a and a.map_state != IS_UNMAPPED:
                 n += 1
         return n
 
