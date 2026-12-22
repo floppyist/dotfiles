@@ -139,7 +139,8 @@ services_todo() {
         [[ -n ${1-} && $1 != "$m" ]] && continue
         [[ -z ${1-} ]] && ! (( ${SEL[$m]:-0} )) && continue
         case $m in
-            core)      want+=(dbus elogind) ;;
+            # runit: D-Bus starts elogind (see elogind_twice)
+            core)      want+=(dbus); [[ $INIT == runit ]] || want+=(elogind) ;;
             bluetooth) want+=(bluetooth) ;;
         esac
     done
@@ -148,8 +149,6 @@ services_todo() {
         svc_name "$s"
         [[ -n $_SN ]] || continue
         svc_enabled "$_SN" && continue
-        # elogind started by D-Bus activation: a second one from runit would fail in a loop
-        [[ $INIT == runit && $_SN == elogind ]] && pgrep -x elogind >/dev/null && continue
         SVC+=("$_SN")
     done
     # Alpine: Xorg finds keyboards and mice through udev (mdev is the default there)
@@ -160,26 +159,19 @@ services_todo() {
     fi
 }
 
-# The elogind service of runit is enabled, but another elogind (started by D-Bus) runs: runit starts
-# its own over and over ("elogind is already running" on every console). The supervised process is
-# the one runit started (supervise/pid); any other elogind means the loop. Needs root to read it.
-elogind_loop() {
-    local pid p
-    [[ $INIT == runit ]] || return 1
-    svc_enabled elogind || return 1
-    pgrep -x elogind >/dev/null || return 1
-    (( EUID == 0 )) || sudo -n true 2>/dev/null || return 1
-    pid=$(as_root cat "$RUNSV_DIR/elogind/supervise/pid" 2>/dev/null)
-    [[ $pid =~ ^[0-9]+$ ]] || pid=0
-    for p in $(pgrep -x elogind); do [[ $p == "$pid" ]] && return 1; done
-    return 0
+# With the elogind service of runit enabled, two start elogind at boot: runit, and D-Bus for the first
+# program that asks for it. When D-Bus is faster, the service fails every second until shutdown ("elogind
+# is already running" on the console and in the log). So D-Bus alone does it. The file `down` keeps runit from
+# starting the service at the next boot; removing the service now could end the running session.
+elogind_twice() {
+    [[ $INIT == runit ]] && svc_enabled elogind && [[ ! -e $SV_DIR/elogind/down ]]
 }
 
 plan_services() {
     services_todo "${1-}"
     PLAN=()
     (( ${#SVC[@]} )) && PLAN=("enable ${SVC[*]%%:*}")
-    [[ -z ${1-} || $1 == core ]] && elogind_loop && PLAN+=("disable the elogind service of runit: elogind runs already and the service fails over and over")
+    [[ -z ${1-} || $1 == core ]] && elogind_twice && PLAN+=("leave the start of elogind to D-Bus (from the next boot; runit and D-Bus both start it)")
     (( ${#PLAN[@]} ))
 }
 
@@ -196,10 +188,9 @@ wait_service() {
 
 run_services() {
     local s name changed=0
-    # a service of an earlier run that loops: out with it
-    if elogind_loop; then
-        svc_disable elogind || return 1
-        say "disabled the elogind service of runit (elogind runs already, D-Bus started it)"
+    if elogind_twice; then
+        as_root touch "$SV_DIR/elogind/down" || return 1
+        say "D-Bus alone starts elogind from the next boot"
         changed=1
     fi
     services_todo
@@ -209,27 +200,12 @@ run_services() {
             warn "Service $name is not installed"
             continue
         fi
-        # D-Bus activation may have started elogind since the plan
-        if [[ $INIT == runit && $name == elogind ]] && pgrep -x elogind >/dev/null; then
-            say "elogind runs already (started by D-Bus): no service needed"
-            continue
-        fi
         if [[ $s == *:* ]]; then svc_enable "$name" "${s#*:}"; else svc_enable "$name"; fi || return 1
         say "enabled $name"
         changed=1
-        # elogind needs D-Bus: wait for it, so runit does not start elogind first
-        # (and D-Bus activation does not start a second one in between)
         if [[ $name == dbus ]]; then
             detail "waiting for D-Bus"
             wait_service dbus || warn "D-Bus did not start within 20 s"
-        elif [[ $INIT == runit && $name == elogind ]]; then
-            detail "waiting for elogind"
-            wait_service elogind
-            if elogind_loop; then
-                # another elogind won the race: the service would fail forever
-                svc_disable elogind
-                say "elogind was started by D-Bus in the meantime: service removed again"
-            fi
         fi
     done
     (( changed )) && need_reboot
