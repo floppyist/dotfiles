@@ -125,6 +125,7 @@ ffmpeg                    | =                          | =                      
 chafa                     | =                          | =                              | ~      | =                                   | =
 python3-Pillow            | python-pillow              | python3-pil                    | ~      | python3-pillow                      | py3-pillow
 htop                      | =                          | =                              | ~      | =                                   | =
+nvtop                     | =                          | =                              | ~      | =                                   | -
 xdg-utils                 | =                          | =                              | ~      | =                                   | =
 os-prober                 | =                          | =                              | ~      | =                                   | =
 ntfs-3g                   | =                          | =                              | ~      | =                                   | =

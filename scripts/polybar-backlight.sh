@@ -2,6 +2,7 @@
 # Backlight (bar module with polybar-watch --push, brightness keys and mouse wheel, with the
 # on-screen bar)
 # Usage: polybar-backlight.sh [up|down]   (no argument: print the current percentage)
+#        polybar-backlight.sh set PERCENT       (digit keys over the capsule: polybar-fit)
 #        polybar-backlight.sh up|down --wheel   the mouse wheel: 5 % per notch
 #        polybar-backlight.sh --check     after a monitor change: the built-in panel comes back
 #                                         on when it was off and is the only monitor now
@@ -251,7 +252,11 @@ press() {
     fi
     percent "$base"
     p=$P
-    if [[ $dir == up ]]; then
+    if [[ $dir == set ]]; then
+        [[ -e $OFF_FILE ]] && panel_on
+        new=$(( (SET * MAX + 50) / 100 ))
+        (( new < LOW )) && new=$LOW
+    elif [[ $dir == up ]]; then
         if [[ -e $OFF_FILE ]]; then
             panel_on
             new=$LOW
@@ -424,7 +429,9 @@ ddc_press() {
         ddc_get || return 0
         base=$VAL
     fi
-    if [[ $1 == up ]]; then
+    if [[ $1 == set ]]; then
+        p=$SET
+    elif [[ $1 == up ]]; then
         p=$(( (base + STEP) / 5 * 5 ))
         (( p > 100 )) && p=100
     else
@@ -437,10 +444,13 @@ ddc_press() {
     show "$p"
 }
 
+SET=${2-}
+[[ ${1-} != set || $SET =~ ^(100|[1-9]?[0-9])$ ]] || exit 2
+
 if (( DDC )); then
     rm -f "$OFF_FILE"
     case "${1:-}" in
-        up|down)
+        up|down|set)
             private_run || exit 1
             ddc_press "$1"
             ;;
@@ -468,7 +478,7 @@ if (( DDC )); then
 fi
 
 case "${1:-}" in
-    up|down)
+    up|down|set)
         [[ ${2-} == --wheel ]] && WHEEL=1
         private_run || exit 1
         # gliding needs many fine levels and a direct write

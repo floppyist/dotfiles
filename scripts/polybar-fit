@@ -8,7 +8,11 @@ groups until everything fits:
 
     1. cpu temp gpu gputemp memory fan        2. volume backlight        3. music updates
 
-They come back as soon as there is room again. It also hides the gap in front of an empty
+It also takes the digit keys while the pointer is over the volume or the brightness (X11 only): 1 = 10 %
+... 9 = 90 %, 0 = 100 %. Polybar has no keyboard. The digits are grabbed only then, and given
+back HOVER_S seconds after the last movement: a pointer left there must not swallow typed digits.
+
+The hidden modules come back as soon as there is room again. It also hides the gap in front of an empty
 capsule (tray without icons, no battery, all modules of a capsule hidden), so no double
 gaps appear, and switches the clock between the short and the long date on click (the
 long form is reserved before it is shown, so it never pushes the clock off the bar).
@@ -266,6 +270,14 @@ IS_VIEWABLE = 2
 SUBSTRUCTURE_NOTIFY = 1 << 19
 STRUCTURE_NOTIFY = 1 << 17
 CONFIGURE_NOTIFY = 22
+POINTER_MASK = 1 << 4 | 1 << 5 | 1 << 6     # enter, leave, motion
+KEY_PRESS, MOTION_NOTIFY, ENTER_NOTIFY, LEAVE_NOTIFY = 2, 6, 7, 8
+KEY_EVENTS = (2, 3)
+LOCK, NUMLOCK = 1 << 1, 1 << 4              # modifiers that do not matter
+
+# digit keys over a module: the script gets "set PERCENT"
+HOVER = {"volume": "volume.sh", "backlight": "polybar-backlight.sh"}
+HOVER_S = 5
 
 
 class X:
@@ -295,6 +307,11 @@ class X:
         x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         x.XFree.argtypes = [ctypes.c_void_p]
         x.XFlush.argtypes = [ctypes.c_void_p]
+        x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x.XGrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong,
+                               ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        x.XUngrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong]
         # a bar window that vanishes between two calls must not kill the daemon (BadWindow)
         handler_t = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
         self._handler = handler_t(lambda d, e: 0)
@@ -306,6 +323,10 @@ class X:
         self.a_pid = x.XInternAtom(self.d, b"_NET_WM_PID", 0)
         self.event = ctypes.create_string_buffer(256)   # XEvent is 192 bytes
         self.bar = 0
+        self.pointer = None      # x on the bar, None: not there
+        self.moved = False
+        self.digit = None        # the last digit pressed while they are grabbed
+        self.grabbed = {}        # (keycode, modifiers) -> digit
 
     def fileno(self):
         return self.x.XConnectionNumber(self.d)
@@ -350,7 +371,7 @@ class X:
                         if a and a.width > 100:
                             self.bar = c
                             # tray icons are children of the bar window; its own size changes too
-                            self.x.XSelectInput(self.d, c, SUBSTRUCTURE_NOTIFY | STRUCTURE_NOTIFY)
+                            self.x.XSelectInput(self.d, c, SUBSTRUCTURE_NOTIFY | STRUCTURE_NOTIFY | POINTER_MASK)
                             self.x.XFlush(self.d)
                             return True
                     nxt.append(c)
@@ -370,12 +391,41 @@ class X:
         return n
 
     def drain(self):
-        """Read pending events; True if any arrived."""
+        """Read pending events; True if any arrived that can change the layout. The pointer and the
+        digit keys only go to pointer, moved and digit."""
         got = False
         while self.x.XPending(self.d):
             self.x.XNextEvent(self.d, self.event)
-            got = True
+            kind = ctypes.c_int.from_buffer(self.event, 0).value
+            # XKeyEvent, XMotionEvent, XCrossingEvent (64 bit): x at 64, keycode at 84
+            if kind in (MOTION_NOTIFY, ENTER_NOTIFY):
+                self.pointer, self.moved = ctypes.c_int.from_buffer(self.event, 64).value, True
+            elif kind == LEAVE_NOTIFY:
+                self.pointer = None
+            elif kind == KEY_PRESS:
+                code = ctypes.c_uint.from_buffer(self.event, 84).value
+                self.digit = next((n for (c, _), n in self.grabbed.items() if c == code), None)
+            elif kind not in KEY_EVENTS:
+                got = True
         return got
+
+    def grab_digits(self, on):
+        """The digit keys (both blocks, the keypad only with Num Lock) for us, or back."""
+        if on == bool(self.grabbed):
+            return
+        if on:
+            for n in range(10):
+                for sym, mods in ((0x30 + n, (0, LOCK, NUMLOCK, LOCK | NUMLOCK)),
+                                  (0xffb0 + n, (NUMLOCK, LOCK | NUMLOCK))):
+                    code = self.x.XKeysymToKeycode(self.d, sym)
+                    for mod in mods if code else ():
+                        self.x.XGrabKey(self.d, code, mod, self.root, 0, 1, 1)
+                        self.grabbed[code, mod] = n
+        else:
+            for code, mod in self.grabbed:
+                self.x.XUngrabKey(self.d, code, mod, self.root)
+            self.grabbed = {}
+        self.x.XFlush(self.d)
 
 
 # ── i3 IPC ───────────────────────────────────────────────────────────────────
@@ -637,6 +687,20 @@ class Layout:
         hidden |= gaps
         return hidden, {"left": left, "right": width, "free": free, "level": level}
 
+    def zones(self, data, hidden):
+        """(module, left edge, right edge) of the shown modules of the right block, in bar pixels."""
+        out = []
+        px = data["width"] - self.right(data, hidden)[0]
+        for gap, mods in self.capsules:
+            if gap and gap not in hidden:
+                px += self.cell[0]
+            for m in mods:
+                if m not in hidden:
+                    w = self.module_px(m, data)
+                    out.append((m, px, px + w))
+                    px += w
+        return out
+
     def leads(self, data, hidden):
         """Waybar: the first visible module of every capsule that gets its gap."""
         out, before = set(), False
@@ -730,6 +794,9 @@ class Daemon:
         self.workspaces = []
         self.dirty = True
         self.retry_at = 0.0
+        self.zones = []
+        self.hover_until = 0.0   # the digits are ours until then
+        self.children = []
 
     def connect_i3(self):
         try:
@@ -790,6 +857,7 @@ class Daemon:
         if self.waybar:
             self.apply_waybar(data, hidden)
             return
+        self.zones = self.layout.zones(data, hidden)
         changes = []
         for m in sorted(self.layout.managed()):
             want = m in hidden
@@ -803,6 +871,22 @@ class Daemon:
             else:
                 self.retry_at = time.monotonic() + 1.0     # polybar IPC not ready yet
                 return
+
+    def hover(self):
+        """The digit keys over the volume and the brightness."""
+        x, now = self.x, time.monotonic()
+        over = None
+        if x.pointer is not None:
+            over = next((m for m, a, b in self.zones if m in HOVER and a <= x.pointer < b), None)
+        if x.moved or (over and x.digit is not None):
+            self.hover_until = now + HOVER_S
+        digit, x.digit, x.moved = x.digit, None, False
+        if over and digit is not None:
+            script = os.path.join(os.path.dirname(os.path.realpath(__file__)), HOVER[over])
+            self.children = [c for c in self.children if c.poll() is None]
+            self.children.append(subprocess.Popen([script, "set", str(digit * 10 or 100)], stdin=subprocess.DEVNULL,
+                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        x.grab_digits(over is not None and now < self.hover_until)
 
     def handle_requests(self):
         req = os.path.join(self.statedir, "toggle-date")
@@ -842,15 +926,20 @@ class Daemon:
             waits = [s for s in (ino, self.x, self.i3) if s is not None]
             if self.tray and self.tray.mon:
                 waits.append(self.tray)
-            timeout = None
-            if self.retry_at:
-                timeout = max(0.0, self.retry_at - time.monotonic())
-            if self.i3 is None:
-                timeout = 2.0 if timeout is None else min(timeout, 2.0)
             # X events may already sit in Xlib's queue: drain before sleeping
             if self.x and self.x.drain():
                 self.dirty = True
                 continue
+            timeout = None
+            if self.x:
+                self.hover()
+                if self.x.grabbed:
+                    timeout = max(0.0, self.hover_until - time.monotonic())
+            if self.retry_at:
+                wait = max(0.0, self.retry_at - time.monotonic())
+                timeout = wait if timeout is None else min(timeout, wait)
+            if self.i3 is None:
+                timeout = 2.0 if timeout is None else min(timeout, 2.0)
             ready, _, _ = select.select(waits, [], [], timeout)
             if not ready:
                 continue

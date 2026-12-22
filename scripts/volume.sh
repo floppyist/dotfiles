@@ -2,6 +2,7 @@
 # Volume keys and the volume capsule, with an on-screen bar (dunst progress bar, replaces itself
 # while you press). pactl works with PipeWire (pipewire-pulse) and PulseAudio.
 # Usage: volume.sh up|down|mute|mic
+#        volume.sh set PERCENT   (0-100; digit keys over the capsule: polybar-fit)
 #
 # Fast enough for a held key (X repeats it 25 times a second): the new value goes to the capsule
 # before the sound server is asked (polybar-watch --push volume), the on-screen bar runs in the
@@ -55,6 +56,7 @@ now_us() { local t=${EPOCHREALTIME/[.,]/}; printf -v NOW '%d' "$((10#$t))"; }
 
 case "${1:-}" in
     up|down|mute) ;;
+    set) [[ ${2:-} =~ ^(100|[1-9]?[0-9])$ ]] || exit 2 ;;
     mic)
         pactl set-source-mute @DEFAULT_SOURCE@ toggle
         if [[ $(pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null) == *yes* ]]; then
@@ -64,7 +66,7 @@ case "${1:-}" in
         fi
         exit 0
         ;;
-    *) echo "usage: volume.sh up|down|mute|mic" >&2; exit 2 ;;
+    *) echo "usage: volume.sh up|down|mute|mic|set PERCENT" >&2; exit 2 ;;
 esac
 
 private_run volume || exit 1
@@ -87,6 +89,8 @@ case $1 in
     down)
         VOL=$(( (VOL + STEP - 1) / STEP * STEP - STEP ))
         (( VOL < 0 )) && VOL=0 ;;
+    set)
+        VOL=$2 ;;
     mute)
         [[ $MUTE == yes ]] && MUTE=no || MUTE=yes ;;
 esac

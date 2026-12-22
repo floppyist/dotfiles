@@ -252,6 +252,10 @@ mod_pkgs() {
                 *)       MP+=(void-repo-nonfree linux-headers "$NVIDIA_DRIVER") ;;
             esac
         fi
+        # the click on the GPU in the bar (its load shows with these two drivers)
+        if (( GPU_AMDGPU )) || { (( GPU_NVIDIA )) && [[ ${NVIDIA_DRIVER:-nouveau} != nouveau ]]; }; then
+            MP+=(nvtop)
+        fi
         return
     fi
     if [[ $1 == discord ]]; then
