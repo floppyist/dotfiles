@@ -19,7 +19,7 @@ M_PKGS[core]="rofi dunst libnotify alacritty dbus elogind polkit polkit-gnome
  fontconfig dejavu-fonts-ttf desktop-file-utils git curl xz fzf tmux ncurses bash"
 # the packages of each session (SESSION: x11, wayland or both)
 M_PKGS_X11="xorg-minimal xinit xauth xrdb xsetroot xset xrandr setxkbmap xinput
- i3 picom polybar feh xclip xbanish scrot xss-lock i3lock-color libXScrnSaver"
+ i3 picom polybar libdbusmenu-gtk3 feh xclip xbanish scrot xss-lock i3lock-color libXScrnSaver"
 M_PKGS_WAYLAND="sway swaybg swayidle swaylock Waybar grim wl-clipboard wl-mirror
  xorg-server-xwayland xdg-desktop-portal-wlr gtk-layer-shell gtk-session-lock"
 M_STEPS[core]="upstream font services pointer shell links theme"

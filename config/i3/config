@@ -10,7 +10,7 @@ include ~/.config/dotfiles/i3.conf
 
 set $mod Mod1
 set $term ~/.local/bin/terminal.sh
-set $menu rofi -show drun -theme ~/.config/rofi/config.rasi
+set $menu ~/.local/bin/launcher
 
 focus_follows_mouse off
 
@@ -33,6 +33,8 @@ exec --no-startup-id ~/.local/bin/vrr-game watch
 # (dotfiles.conf `compositor`: the backend, or off)
 exec_always --no-startup-id ~/.local/bin/compositor
 exec_always --no-startup-id ~/.config/polybar/launch.sh
+# Tray icons: left click opens (floating), right click the menu (a running one stays)
+exec_always --no-startup-id ~/.local/bin/tray
 
 # ── Screensaver and lock ───────────────────────────────────────────────────────
 # Idle times come from dotfiles.conf (`xset` runs in the included file; `dotfiles apply`

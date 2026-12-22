@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Steam
+GenericName=Game Store
+Comment=Buy, install and play games
+Exec=steam %U
+TryExec=steam
+Icon=steam
+Terminal=false
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+Categories=Network;FileTransfer;Game;
+PrefersNonDefaultGPU=true

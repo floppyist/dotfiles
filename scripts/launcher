@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The application launcher (Alt+d): rofi with the installed programs. Before it opens, it looks after
+# the entries, so programs and games installed later are right too:
+#   - games get the tag "Game" behind the name (GenericName=, which Steam's shortcuts lack);
+#     typing "game" shows all of them
+#   - entries nobody starts from here are hidden: a copy with NoDisplay=true in
+#     ~/.local/share/applications (the programs still work, also for opening files)
+# Usage: launcher [--entries-only]
+set -u
+
+# Names of the .desktop files to hide. Out of this list = visible again.
+HIDE=(nvidia-settings nm-connection-editor rofi rofi-theme-selector mpv)
+
+APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+MARK="X-Dotfiles-Hidden=true"
+mkdir -p "$APPS"
+shopt -s nullglob
+
+# ── games ───────────────────────────────────────────────────────────────────────
+# (only real files: a link belongs to a repository)
+files=("$APPS"/*.desktop)
+if (( ${#files[@]} )); then
+    while IFS= read -r f; do
+        [[ -L $f || ! -w $f ]] || grep -q '^GenericName=' "$f" ||
+            sed -i '0,/^\[Desktop Entry\]/s//&\nGenericName=Game/' "$f"
+    done < <(grep -lE '^Categories=(.*;)?Game(;|$)' "${files[@]}")
+    # hidden once, but not in the list any more
+    while IFS= read -r f; do
+        n=${f##*/}
+        [[ " ${HIDE[*]} " == *" ${n%.desktop} "* ]] || rm -f "$f"
+    done < <(grep -lxF "$MARK" "${files[@]}")
+fi
+
+# ── hidden entries ──────────────────────────────────────────────────────────────
+for n in "${HIDE[@]}"; do
+    src=/usr/share/applications/$n.desktop dst=$APPS/$n.desktop
+    [[ -f $src && ! -e $dst && ! -L $dst ]] || continue
+    { sed '/^NoDisplay=/d' "$src" | sed "0,/^\[Desktop Entry\]/s//&\nNoDisplay=true\n$MARK/"; } > "$dst"
+done
+
+[[ ${1:-} == --entries-only ]] && exit 0
+exec rofi -show drun -theme "${ROFI_THEME:-$HOME/.config/rofi/config.rasi}"

@@ -597,6 +597,8 @@ def resolve(c):
     # pt * dpi/72 px * 0.6 em (JetBrains Mono's advance). Firefox: the selected tab's underline,
     # the download line.
     v["term_bar_width"] = str(max(1, int(int(c["font_size_terminal"]) * 0.8 * s) // 2))
+    # rofi, GTK menus: accent bar and padding together stay 16 px, the text lines up with the prompt
+    v["rofi_row_left"] = str(max(0, scaled(16, s) - int(v["term_bar_width"])))
     # notifications sit 12 px below the bar and 12 px from the right edge (on Wayland the
     # compositor keeps them out of the bar's area already)
     v["notify_offset_y"] = "12" if wayland else str(int(c["bar_height"]) + 12)

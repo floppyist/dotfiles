@@ -29,6 +29,7 @@ xinput                    | xorg-xinput                | =                      
 i3                        | i3-wm                      | i3-wm                          | ~      | =                                   | i3wm
 picom                     | =                          | =                              | ~      | =                                   | =
 polybar                   | =                          | =                              | ~      | =                                   | =
+libdbusmenu-gtk3          | =                          | gir1.2-dbusmenu-gtk3-0.4       | ~      | =                                   | =
 rofi                      | =                          | =                              | ~      | =                                   | =
 dunst                     | =                          | =                              | ~      | =                                   | =
 libnotify                 | =                          | libnotify-bin                  | ~      | =                                   | =

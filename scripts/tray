@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""Tray icons of the applications for Polybar (X11), with the same behaviour for all of them:
+
+    left click     open the application, always as a floating window
+    right click    its menu, a GTK menu in the look of the desktop (templates/gtk.css)
+    middle click   the application's secondary action, if it has one
+
+Applications announce their icon on the session bus (StatusNotifierItem) if somebody collects
+them: this is that somebody (the "watcher"), and it puts each icon into Polybar's tray. Without it
+they fall back to an X11 icon of their own, where each toolkit decides what a click does (most open
+the menu on a left click) and how the menu looks. An application that only knows X11 icons (Wine)
+still docks into Polybar by itself and keeps its own behaviour.
+
+Started by i3 before the applications; one per session. Not on Wayland: Waybar does the same.
+"""
+import ctypes
+import ctypes.util
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import warnings
+
+import gi
+
+# Gtk.StatusIcon is deprecated, but still the only X11 tray icon GTK has
+warnings.simplefilter("ignore", DeprecationWarning)
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("DbusmenuGtk3", "0.4")
+warnings.simplefilter("ignore", gi.PyGIDeprecationWarning)
+from gi.repository import DbusmenuGtk3, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
+
+WATCHER = "org.kde.StatusNotifierWatcher"
+ITEM = "org.kde.StatusNotifierItem"
+PROPS = "org.freedesktop.DBus.Properties"
+
+XML = """
+<node><interface name="org.kde.StatusNotifierWatcher">
+  <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+  <method name="RegisterStatusNotifierHost"><arg type="s" direction="in"/></method>
+  <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+  <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+  <property name="ProtocolVersion" type="i" access="read"/>
+  <signal name="StatusNotifierItemRegistered"><arg type="s"/></signal>
+  <signal name="StatusNotifierItemUnregistered"><arg type="s"/></signal>
+  <signal name="StatusNotifierHostRegistered"/>
+</interface></node>"""
+
+# Programs whose icon cannot be activated (libappindicator has only a menu) and that open their
+# window with a command of their own. Everything else is started once more: programs with a tray
+# icon run once and then show their window.
+OPEN = {"steam": ["steam", "steam://open/main"]}
+
+
+# ── processes and windows ─────────────────────────────────────────────────────
+
+def parent(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def belongs(pid, root):
+    """pid is root or a descendant of it."""
+    while pid > 1:
+        if pid == root:
+            return True
+        pid = parent(pid)
+    return False
+
+
+def comm(pid):
+    try:
+        with open("/proc/%d/comm" % pid) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class X:
+    """_NET_WM_PID of a window (i3 does not tell it)."""
+
+    def __init__(self):
+        x = self.x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x.XInternAtom.restype = ctypes.c_ulong
+        x.XFree.argtypes = [ctypes.c_void_p]
+        x.XGetWindowProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long, ctypes.c_int,
+            ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong))]
+        # a window can vanish between i3's answer and the question here: no exit then
+        self.handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
+        self.d = x.XOpenDisplay(None)
+        self.atom = x.XInternAtom(self.d, b"_NET_WM_PID", 0) if self.d else 0
+
+    def pid(self, win):
+        if not self.d:
+            return 0
+        t, n, rest = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong()
+        fmt, data = ctypes.c_int(), ctypes.POINTER(ctypes.c_ulong)()
+        self.x.XSetErrorHandler.restype = ctypes.c_void_p
+        self.x.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+        old = self.x.XSetErrorHandler(ctypes.cast(self.handler, ctypes.c_void_p))
+        self.x.XGetWindowProperty(self.d, win, self.atom, 0, 1, 0, 6, ctypes.byref(t), ctypes.byref(fmt),
+                                  ctypes.byref(n), ctypes.byref(rest), ctypes.byref(data))
+        self.x.XSetErrorHandler(old)
+        pid = data[0] & 0xffffffff if n.value and data else 0
+        if data:
+            self.x.XFree(data)
+        return pid
+
+
+def i3_windows():
+    """Every window of i3: (X window id, floating, fullscreen, rect, workspace rect)."""
+    try:
+        tree = json.loads(subprocess.run(["i3-msg", "-t", "get_tree"], capture_output=True, timeout=3).stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    out = []
+
+    def walk(n, ws, floating, full):
+        if n.get("type") == "workspace":
+            ws = n["rect"]
+        full = full or (n.get("fullscreen_mode") and n.get("type") != "workspace")
+        if n.get("window"):
+            out.append((n["window"], floating, bool(full), n["rect"], ws))
+        for c in n.get("nodes", []):
+            walk(c, ws, floating, full)
+        for c in n.get("floating_nodes", []):
+            walk(c, ws, True, full)
+
+    walk(tree, None, False, False)
+    return out
+
+
+# ── one icon ──────────────────────────────────────────────────────────────────
+
+class Item:
+    def __init__(self, app, name, path):
+        self.app, self.name, self.path = app, name, path
+        self.props, self.menu, self.menu_path, self.pid = {}, None, None, 0
+        self.pending = False
+        bus = app.bus
+        self.icon = Gtk.StatusIcon()
+        self.icon.set_visible(False)
+        self.icon.connect("button-release-event", self.click)
+        self.subs = [
+            bus.signal_subscribe(name, ITEM, None, path, None, Gio.DBusSignalFlags.NONE, self.changed),
+            bus.signal_subscribe(name, PROPS, "PropertiesChanged", path, None, Gio.DBusSignalFlags.NONE,
+                                 self.changed)]
+        self.watch = Gio.bus_watch_name_on_connection(bus, name, Gio.BusNameWatcherFlags.NONE, None,
+                                                      lambda *_: app.remove(self))
+        bus.call("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                 GLib.Variant("(s)", (name,)), None, 0, 3000, None, self.got_pid)
+        self.refresh()
+
+    def close(self):
+        for s in self.subs:
+            self.app.bus.signal_unsubscribe(s)
+        Gio.bus_unwatch_name(self.watch)
+        self.icon.set_visible(False)
+        if self.menu:
+            self.menu.destroy()
+
+    def got_pid(self, bus, res):
+        try:
+            self.pid = bus.call_finish(res).unpack()[0]
+        except GLib.Error:
+            pass
+
+    def changed(self, *_):
+        # several signals in a row (icon, title, status): one question
+        if not self.pending:
+            self.pending = True
+            GLib.timeout_add(50, self.refresh)
+
+    def refresh(self):
+        self.pending = False
+        self.app.bus.call(self.name, self.path, PROPS, "GetAll", GLib.Variant("(s)", (ITEM,)), None, 0, 5000,
+                          None, self.got_props)
+        return False
+
+    def got_props(self, bus, res):
+        try:
+            self.props = bus.call_finish(res).unpack()[0]
+        except GLib.Error:
+            return
+        if self not in self.app.items.values():
+            return
+        p = self.props
+        attention = p.get("Status") == "NeedsAttention"
+        shown = (attention and self.draw("AttentionIcon")) or self.draw("Icon")
+        if not shown:
+            self.icon.set_from_icon_name("application-x-executable")
+        tip = p.get("ToolTip")
+        text = (tip[2] if isinstance(tip, tuple) and len(tip) > 2 else "") or p.get("Title") or p.get("Id") or ""
+        self.icon.set_tooltip_text(text)
+        self.icon.set_visible(p.get("Status") != "Passive")
+        path = p.get("Menu")
+        if path and path != "/" and path != self.menu_path:
+            if self.menu:
+                self.menu.destroy()
+            # built now, so the entries are there with the first click
+            self.menu, self.menu_path = DbusmenuGtk3.Menu.new(self.name, path), path
+
+    def draw(self, kind):
+        """The icon from the properties <kind>Name (a file or a theme name) or <kind>Pixmap."""
+        name = self.props.get(kind + "Name") or ""
+        if name.startswith("/") and os.path.isfile(name):
+            self.icon.set_from_file(name)
+            return True
+        extra = self.props.get("IconThemePath")
+        for ext in (".svg", ".png") if name and extra else ():
+            # Steam: a picture directly in its own directory, no icon theme
+            if os.path.isfile(os.path.join(extra, name + ext)):
+                self.icon.set_from_file(os.path.join(extra, name + ext))
+                return True
+        if name:
+            theme = Gtk.IconTheme.get_default()
+            if extra and extra not in theme.get_search_path():
+                theme.append_search_path(extra)
+            theme.rescan_if_needed()
+            if theme.has_icon(name):
+                self.icon.set_from_icon_name(name)
+                return True
+        maps = [m for m in self.props.get(kind + "Pixmap") or [] if m[0] > 0 and len(m[2]) == m[0] * m[1] * 4]
+        if not maps:
+            return False
+        # the smallest one that is at least 48 px, else the biggest
+        big = [m for m in maps if m[0] >= 48]
+        w, h, argb = min(big, key=lambda m: m[0]) if big else max(maps, key=lambda m: m[0])
+        rgba = bytearray(argb)
+        rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4] = argb[1::4], argb[2::4], argb[3::4], argb[0::4]
+        self.icon.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(
+            GLib.Bytes.new(bytes(rgba)), GdkPixbuf.Colorspace.RGB, True, 8, w, h, w * 4))
+        return True
+
+    # ── clicks ──
+
+    def click(self, _icon, ev):
+        if ev.button == 1:
+            self.open(int(ev.x_root), int(ev.y_root))
+        elif ev.button == 2:
+            self.call("SecondaryActivate", int(ev.x_root), int(ev.y_root), None)
+        elif ev.button == 3:
+            self.popup(ev)
+        return True
+
+    def call(self, method, x, y, failed):
+        def done(bus, res):
+            try:
+                bus.call_finish(res)
+            except GLib.Error:
+                if failed:
+                    failed()
+        self.app.bus.call(self.name, self.path, ITEM, method, GLib.Variant("(ii)", (x, y)), None, 0, 3000, None, done)
+
+    def windows(self):
+        return [w for w in i3_windows() if self.pid and belongs(self.app.x.pid(w[0]), self.pid)]
+
+    def open(self, x, y):
+        wins = self.windows()
+        if wins:
+            # there already: to the front (Activate would hide it in some programs)
+            self.float(wins)
+            subprocess.run(["i3-msg", "[id=%d] focus" % wins[0][0]], capture_output=True)
+            return
+        if self.props.get("ItemIsMenu"):
+            self.start()
+        else:
+            self.call("Activate", x, y, self.start)
+        # until the window is there (a program may need a moment), at most 10 s
+        self.tries = 100
+        GLib.timeout_add(100, self.wait)
+
+    def wait(self):
+        self.tries -= 1
+        wins = self.windows()
+        if wins:
+            self.float(wins)
+            return False
+        return self.tries > 0
+
+    def start(self):
+        name = comm(self.pid)
+        cmd = OPEN.get(name)
+        if not cmd:
+            try:
+                cmd = ["/proc/%d/exe" % self.pid]
+                cmd = [os.readlink(cmd[0])]
+            except OSError:
+                return
+            # an interpreter alone would open nothing
+            if os.path.basename(cmd[0]).startswith(("python", "bash", "sh", "node", "java", "perl")):
+                return
+        try:
+            subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+    @staticmethod
+    def float(wins):
+        """Tiled windows become floating ones in the middle, at most 80 % of the workspace."""
+        for win, floating, full, r, ws in wins:
+            if floating or full or not ws:
+                continue
+            cmd = "[id=%d] floating enable" % win
+            if r["width"] > ws["width"] * 0.8 or r["height"] > ws["height"] * 0.8:
+                cmd += ", resize set %d %d" % (min(r["width"], ws["width"] * 0.6), min(r["height"], ws["height"] * 0.75))
+            subprocess.run(["i3-msg", cmd + ", move position center"], capture_output=True)
+
+    def below_bar(self, menu, x, y, _data):
+        """Position of the menu: at the icon, below the bar (the icon is centered in it)."""
+        ok, _screen, a, _orient = self.icon.get_geometry()
+        if not ok:
+            return x, y, True
+        mon = Gdk.Display.get_default().get_monitor_at_point(a.x, a.y).get_geometry()
+        width = menu.get_preferred_size()[1].width
+        return max(mon.x, min(a.x, mon.x + mon.width - width)), mon.y + 2 * (a.y - mon.y) + a.height, True
+
+    def popup(self, ev):
+        if self.menu and self.menu.get_children():
+            self.menu.show_all()
+            self.menu.popup(None, None, self.below_bar, None, ev.button, ev.time)
+        else:
+            self.call("ContextMenu", int(ev.x_root), int(ev.y_root), None)
+
+
+# ── the watcher on the session bus ────────────────────────────────────────────
+
+class Tray:
+    def __init__(self):
+        self.items, self.bus, self.x = {}, None, X()
+        self.loop = GLib.MainLoop()
+        Gio.bus_own_name(Gio.BusType.SESSION, WATCHER, Gio.BusNameOwnerFlags.NONE, self.on_bus, self.on_name,
+                         lambda *_: self.loop.quit())
+
+    def on_bus(self, bus, _name):
+        self.bus = bus
+        iface = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+        bus.register_object("/StatusNotifierWatcher", iface, self.method, self.prop, None)
+
+    def on_name(self, *_):
+        self.emit("StatusNotifierHostRegistered", None)
+
+    def emit(self, signal_name, args):
+        self.bus.emit_signal(None, "/StatusNotifierWatcher", WATCHER, signal_name, args)
+
+    def method(self, _bus, sender, _path, _iface, name, args, call):
+        if name == "RegisterStatusNotifierItem":
+            # a path (libappindicator) or a bus name (KDE, Electron)
+            arg = args.unpack()[0]
+            path = arg if arg.startswith("/") else "/StatusNotifierItem"
+            key = sender + path
+            if key not in self.items:
+                self.items[key] = Item(self, sender, path)
+                self.emit("StatusNotifierItemRegistered", GLib.Variant("(s)", (key,)))
+        call.return_value(None)
+
+    def prop(self, _bus, _sender, _path, _iface, name):
+        return {"RegisteredStatusNotifierItems": GLib.Variant("as", list(self.items)),
+                "IsStatusNotifierHostRegistered": GLib.Variant("b", True),
+                "ProtocolVersion": GLib.Variant("i", 0)}[name]
+
+    def remove(self, item):
+        key = item.name + item.path
+        if self.items.pop(key, None):
+            item.close()
+            self.emit("StatusNotifierItemUnregistered", GLib.Variant("(s)", (key,)))
+
+
+def main():
+    if len(sys.argv) > 1:
+        print(__doc__.strip())
+        return 0
+    if not os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or Gdk.Display.get_default() is None:
+        return 0
+    lock = open(os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "dotfiles-tray.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return 0
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    for s in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, lambda: tray.loop.quit())
+    tray = Tray()
+    tray.loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

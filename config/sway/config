@@ -16,7 +16,7 @@ include ~/.local/state/dotfiles/sway-outputs.conf
 
 set $mod Mod1
 set $term ~/.local/bin/terminal.sh
-set $menu rofi -show drun -theme ~/.config/rofi/config.rasi
+set $menu ~/.local/bin/launcher
 
 focus_follows_mouse no
 

@@ -3,8 +3,8 @@
  *
  * GTK 3 on top of Adwaita-dark (gtk-application-prefer-dark-theme in settings.ini):
  * the desktop palette, sharp corners, the accent for checked/active things and focus.
- * Same language as rofi and Firefox: selected rows = surface + accent bar, menu hover =
- * surface + accent text, text selection = overlay, frames = overlay. User CSS beats the
+ * Same language as rofi and Firefox: selected rows = surface + accent bar, also in menus,
+ * popover hover = surface + accent text, text selection = overlay, frames = overlay. User CSS beats the
  * theme regardless of selector specificity, so the selectors here stay simple. */
 
 @define-color df_bg {{bg}};
@@ -473,7 +473,8 @@ menu,
     background-color: @df_bg;
     border: 1px solid @df_overlay;
     color: @df_fg;
-    padding: 4px 0;
+    padding: 6px 0;
+    font-family: "{{font}}";
 }
 
 .csd.popup decoration,
@@ -487,21 +488,25 @@ popover.background {
 menu menuitem,
 .menu menuitem,
 .context-menu menuitem {
-    color: @df_fg;
+    color: @df_subtle;
     text-shadow: none;
+    padding: 6px 16px 6px 12px;
 }
 
 menu menuitem:hover,
 .menu menuitem:hover,
-.context-menu menuitem:hover,
+.context-menu menuitem:hover {
+    background-color: @df_surface;
+    box-shadow: inset {{term_bar_width}}px 0 @df_accent;
+    color: @df_fg;
+}
+
 popover modelbutton:hover,
 popover modelbutton.flat:hover {
     background-color: @df_surface;
     color: @df_accent_text;
 }
 
-menu menuitem:hover label,
-menu menuitem:hover accelerator,
 popover modelbutton:hover label {
     color: @df_accent_text;
 }
