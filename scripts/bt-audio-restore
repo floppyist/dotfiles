@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Bluetooth headphones back to music quality after the audio server (re)started.
+# Logging out stops PipeWire; while it is gone BlueZ has no audio endpoint and drops the music
+# link (A2DP), the headset stays connected for calls only (HFP: 16 kHz mono). When PipeWire is
+# back nobody connects A2DP again, so everything plays in call quality. For every connected
+# audio device: connect A2DP if it is missing, then switch the card from the headset profile to
+# the best A2DP one, unless a program records from its microphone (a call).
+# session-start runs it in the background after starting WirePlumber.
+set -u
+
+A2DP_SINK=0000110b-0000-1000-8000-00805f9b34fb
+command -v bluetoothctl >/dev/null && command -v pactl >/dev/null || exit 0
+
+# WirePlumber up (the cards appear a moment after it connects)
+for _ in {1..30}; do
+    pgrep -u "$UID" -x wireplumber >/dev/null && pactl info >/dev/null 2>&1 && break
+    sleep 1
+done
+sleep 3
+
+# "PROFILE AVAILABLE..." of card $1 from pactl, empty if it is not there
+card_info() {
+    pactl --format=json list cards 2>/dev/null | python3 -c '
+import json, sys
+for c in json.load(sys.stdin):
+    if c["name"] == sys.argv[1]:
+        print(c["active_profile"], *[p for p, v in c["profiles"].items() if v.get("available")])' "$1"
+}
+
+# true if a program records from the microphone of the device with address $1 (a call)
+recording() {
+    { pactl --format=json list sources; echo; pactl --format=json list source-outputs; } 2>/dev/null | python3 -c '
+import json, sys
+sources, outputs = [json.loads(l) for l in sys.stdin if l.strip()][:2]
+mine = {s["index"] for s in sources if s["name"].startswith("bluez_input.") and sys.argv[1] in s["name"]}
+sys.exit(0 if any(o["source"] in mine for o in outputs) else 1)' "$1"
+}
+
+for mac in $(bluetoothctl devices Connected 2>/dev/null | awk '{print $2}'); do
+    bluetoothctl info "$mac" 2>/dev/null | grep -q "$A2DP_SINK" || continue
+    card=bluez_card.${mac//:/_}
+    for _ in {1..10}; do [[ -n $(card_info "$card") ]] && break; sleep 1; done
+    read -r active profiles <<< "$(card_info "$card")"
+    [[ -n ${active:-} ]] || continue
+
+    if [[ " $profiles " != *" a2dp-sink"* ]]; then
+        for hci in /sys/class/bluetooth/hci*; do
+            [[ ${hci##*/} == hci[0-9] || ${hci##*/} == hci[0-9][0-9] ]] || continue
+            dbus-send --system --print-reply --dest=org.bluez "/org/bluez/${hci##*/}/dev_${mac//:/_}" \
+                org.bluez.Device1.ConnectProfile "string:$A2DP_SINK" >/dev/null 2>&1 && break
+        done
+        for _ in {1..10}; do
+            read -r active profiles <<< "$(card_info "$card")"
+            [[ " $profiles " == *" a2dp-sink"* ]] && break
+            sleep 1
+        done
+    fi
+
+    if [[ $active == headset-head-unit* && " $profiles " == *" a2dp-sink "* ]] && ! recording "$mac"; then
+        pactl set-card-profile "$card" a2dp-sink
+    fi
+done
+exit 0

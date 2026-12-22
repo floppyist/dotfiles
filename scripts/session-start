@@ -66,4 +66,7 @@ if command -v pipewire >/dev/null && ! systemd_user pipewire.socket && ! systemd
     running pipewire-pulse || ! command -v pipewire-pulse >/dev/null || setsid -f pipewire-pulse >/dev/null 2>&1
     running wireplumber || ! command -v wireplumber >/dev/null || setsid -f wireplumber >/dev/null 2>&1
 fi
+
+# Bluetooth headphones still connected from the last session: the music link (A2DP) back
+setsid -f "$HERE/bt-audio-restore" >/dev/null 2>&1
 exit 0
