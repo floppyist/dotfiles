@@ -4,12 +4,12 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
+STEP_ORDER=(update packages upstream font services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
     [services]="Services"     [swcursor]="Mouse pointer"   [pointer]="Mouse settings"
-    [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"  [firewall]="Firewall"
+    [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"  [firewall]="Firewall"  [sunshine]="Sunshine"
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
@@ -23,10 +23,10 @@ for _t in "${STEP_TITLE[@]}"; do (( ${#_t} + 2 > STEP_KW )) && STEP_KW=$(( ${#_t
 unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
-    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [firewall]=1 [docker]=2 [alsa]=1
+    [update]=12 [packages]=40 [upstream]=6 [font]=4 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
     [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -552,6 +552,32 @@ run_zram() {
     return 0
 }
 
+# ── Sunshine (streaming) ──────────────────────────────────────────────────────────
+
+SUN_RULE=$SYSROOT/etc/udev/rules.d/60-sunshine.rules
+SUN_MODULES=$SYSROOT/etc/modules-load.d/sunshine.conf
+
+plan_sunshine() {
+    PLAN=()
+    sunshine_ok || return 1
+    same_file "$DOTFILES/config/udev/60-sunshine.rules" "$SUN_RULE" ||
+        PLAN+=("udev rule $SUN_RULE: the logged-in user may create virtual input devices")
+    same_file "$DOTFILES/config/modules-load/sunshine.conf" "$SUN_MODULES" ||
+        PLAN+=("load uhid now and at every boot ($SUN_MODULES): gamepads")
+    (( ${#PLAN[@]} ))
+}
+
+run_sunshine() {
+    sunshine_ok || { say "not needed"; return 0; }
+    as_root install -D -m644 "$DOTFILES/config/udev/60-sunshine.rules" "$SUN_RULE" || return 1
+    as_root install -D -m644 "$DOTFILES/config/modules-load/sunshine.conf" "$SUN_MODULES" || return 1
+    say "installed $SUN_RULE and $SUN_MODULES"
+    as_root udevadm control --reload-rules 2>&1
+    as_root modprobe uhid 2>&1 || { warn "modprobe uhid failed: works after a reboot"; need_reboot; }
+    as_root udevadm trigger --subsystem-match=misc --action=add 2>&1
+    return 0
+}
+
 # ── Firewall (firewall) ───────────────────────────────────────────────────────────
 
 NFT_SRC=$DOTFILES/config/nftables/nftables.conf
@@ -564,7 +590,7 @@ plan_firewall() {
         return 0
     fi
     if ! same_file "$NFT_SRC" "$NFT_CONF"; then
-        PLAN+=("firewall rules ${NFT_CONF#"$SYSROOT"}: incoming only SSH, ping and Steam from the home network")
+        PLAN+=("firewall rules ${NFT_CONF#"$SYSROOT"}: incoming only SSH, ping, and Steam and Sunshine from the home network")
         [[ -e $NFT_CONF ]] && PLAN+=("keep the rules that are there as ${NFT_CONF#"$SYSROOT"}.before-dotfiles")
     fi
     svc_enabled nftables || PLAN+=("enable the service nftables (now and at every boot)")

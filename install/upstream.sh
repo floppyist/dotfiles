@@ -34,6 +34,11 @@ UP_SHA[tree-sitter:x86_64]=d01042f94ba3d6827ddc9788e235f75d8366431be42bdf90ade53
 UP_URL[tree-sitter:aarch64]=https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.1/tree-sitter-linux-arm64.gz
 UP_SHA[tree-sitter:aarch64]=404be5d54a4955571c4067c21d4699660eab3a534cefb0659341b207f7139ec5
 
+# Sunshine: streams the desktop to Moonlight. The AppImage, unpacked (no FUSE needed)
+UP_KIND[sunshine]=bin UP_VER[sunshine]=2026.914.233613 UP_LINK[sunshine]=sunshine
+UP_URL[sunshine:x86_64]=https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine_2026.914.233613_x86_64.AppImage
+UP_SHA[sunshine:x86_64]=6f80297a853bcf8cda114ff131b5c0a8c9a4d96a2a9c3dee1f04c39c54206846
+
 # i3lock-color: the lock screen (plain i3lock lacks the clock, the bar indicator and the texts)
 UP_KIND[i3lock-color]=src UP_VER[i3lock-color]=2.13.c.5 UP_CHECK[i3lock-color]=/usr/local/bin/i3lock
 UP_URL[i3lock-color]=https://github.com/Raymo111/i3lock-color/archive/refs/tags/2.13.c.5.tar.gz
@@ -134,11 +139,17 @@ up_install_bin() {
         fzf)         tar -xzf "$tmp/dl" -C "$dest.new" fzf ;;
         neovim)      tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         tree-sitter) gzip -dc "$tmp/dl" > "$dest.new/tree-sitter" && chmod 755 "$dest.new/tree-sitter" ;;
+        sunshine)    chmod 755 "$tmp/dl" && (cd "$tmp" && ./dl --appimage-extract >/dev/null) &&
+                         cp -a "$tmp/squashfs-root/." "$dest.new/" && chmod 755 "$dest.new" ;;
     esac || { rm -rf "$tmp" "$dest.new"; return 1; }
     rm -rf "$tmp" "$dest"
     mv "$dest.new" "$dest" || return 1
     mkdir -p "$HOME/.local/bin" || return 1
-    case $n in neovim) ln -sfn "$dest/bin/nvim" "$link" ;; *) ln -sfn "$dest/${UP_LINK[$n]}" "$link" ;; esac || return 1
+    case $n in neovim) ln -sfn "$dest/bin/nvim" "$link" ;; sunshine) ln -sfn "$dest/AppRun" "$link" ;; *) ln -sfn "$dest/${UP_LINK[$n]}" "$link" ;; esac || return 1
+    if [[ $n == sunshine ]]; then
+        old=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps
+        mkdir -p "$old" && ln -sfn "$dest/usr/share/icons/hicolor/scalable/apps/dev.lizardbyte.app.Sunshine.svg" "$old/"
+    fi
     # older versions of ours
     for old in "$UP_DIR/$n"-*; do [[ $old != "$dest" && -d $old ]] && rm -rf "$old"; done
     say "installed $n $v: $link"

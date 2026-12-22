@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sunshine
+GenericName=Game Stream Host
+Comment=Stream this desktop to Moonlight (settings: https://localhost:47990)
+Exec=sunshine
+TryExec=sunshine
+Icon=dev.lizardbyte.app.Sunshine
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=moonlight;gamestream;remote;

@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools firewall containers dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools streaming firewall containers dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -126,9 +126,17 @@ M_DESC[tools]="htop (in Rofi as a floating window) and xdg-utils (opens files an
 right program)."
 M_PKGS[tools]="htop xdg-utils"
 
+M_TITLE[streaming]="Streaming"
+M_DESC[streaming]="OBS Studio (recording, streaming). On Void (x86_64, glibc) also Sunshine: streams the desktop \
+and games to Moonlight on another device in the home network, encoded by the graphics card. Its release \
+comes from the project, version and checksum pinned; a udev rule and the module uhid let it create \
+the virtual mouse, keyboard and gamepads. It only runs when you start it (Rofi: Sunshine)."
+M_PKGS[streaming]="obs"
+M_STEPS[streaming]="sunshine links"
+
 M_TITLE[firewall]="Firewall"
 M_DESC[firewall]="nftables: outgoing everything, incoming only answers, ping, DHCP, SSH (port 22) and, from \
-the home network, Steam (Remote Play, game transfers). Docker containers reach the network, nothing \
+the home network, Steam (Remote Play, game transfers) and Sunshine. Docker containers reach the network, nothing \
 new from outside reaches them. An /etc/nftables.conf that is there already is kept as a copy \
 (nftables.conf.before-dotfiles). Void only: other distributions bring their own (ufw, firewalld)."
 M_PKGS[firewall]="nftables"
@@ -232,6 +240,11 @@ mod_pkgs() {
         fi
         return
     fi
+    if [[ $1 == streaming ]]; then
+        MP=(obs)
+        sunshine_ok && MP+=(@bin:sunshine)
+        return
+    fi
     if [[ $1 == containers ]]; then
         MP=(docker docker-compose docker-buildx)
         nvidia_prop && MP+=(nvidia-container-toolkit)
@@ -312,6 +325,11 @@ session_label() {
         both:x11)     _SL="Both, X11 starts on login" ;;
         both:wayland) _SL="Both, Wayland starts on login" ;;
     esac
+}
+
+# Sunshine's release (an AppImage) runs here; other distributions have packages of the project
+sunshine_ok() {
+    [[ $DISTRO == void && $LIBC == glibc && $ARCH == x86_64* ]]
 }
 
 # The proprietary NVIDIA driver (Void only: elsewhere the installer sets up nouveau)
