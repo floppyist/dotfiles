@@ -18,6 +18,7 @@ import ctypes.util
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -55,6 +56,9 @@ XML = """
 # window with a command of their own. Everything else is started once more: programs with a tray
 # icon run once and then show their window.
 OPEN = {"steam": ["steam", "steam://open/main"]}
+# Programs without a window: their interface is a web page (address, start of its title). It opens in a
+# browser window of its own. Sunshine shows its own menu when it is activated.
+WEB = {"sunshine": ("https://localhost:47990", "Sunshine")}
 
 
 # ── processes and windows ─────────────────────────────────────────────────────
@@ -121,7 +125,7 @@ class X:
 
 
 def i3_windows():
-    """Every window of i3: (X window id, floating, fullscreen, rect, workspace rect)."""
+    """Every window of i3: (X window id, floating, fullscreen, rect, workspace rect, title)."""
     try:
         tree = json.loads(subprocess.run(["i3-msg", "-t", "get_tree"], capture_output=True, timeout=3).stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -133,7 +137,7 @@ def i3_windows():
             ws = n["rect"]
         full = full or (n.get("fullscreen_mode") and n.get("type") != "workspace")
         if n.get("window"):
-            out.append((n["window"], floating, bool(full), n["rect"], ws))
+            out.append((n["window"], floating, bool(full), n["rect"], ws, n.get("name") or ""))
         for c in n.get("nodes", []):
             walk(c, ws, floating, full)
         for c in n.get("floating_nodes", []):
@@ -149,7 +153,7 @@ class Item:
     def __init__(self, app, name, path):
         self.app, self.name, self.path = app, name, path
         self.props, self.menu, self.menu_path, self.pid = {}, None, None, 0
-        self.pending = False
+        self.pending, self.before = False, None
         bus = app.bus
         self.icon = Gtk.StatusIcon()
         self.icon.set_visible(False)
@@ -266,16 +270,26 @@ class Item:
         self.app.bus.call(self.name, self.path, ITEM, method, GLib.Variant("(ii)", (x, y)), None, 0, 3000, None, done)
 
     def windows(self):
+        web = WEB.get(comm(self.pid))
+        if web:
+            # the page's window, or the one that opened since the click (a certificate warning first)
+            return [w for w in i3_windows() if w[5].startswith(web[1]) or (self.before and w[0] not in self.before)]
         return [w for w in i3_windows() if self.pid and belongs(self.app.x.pid(w[0]), self.pid)]
 
     def open(self, x, y):
+        self.before = None
         wins = self.windows()
         if wins:
             # there already: to the front (Activate would hide it in some programs)
             self.float(wins)
             subprocess.run(["i3-msg", "[id=%d] focus" % wins[0][0]], capture_output=True)
             return
-        if self.props.get("ItemIsMenu"):
+        web = WEB.get(comm(self.pid))
+        if web:
+            self.before = {w[0] for w in i3_windows()}
+            browser = ["firefox", "--new-window"] if shutil.which("firefox") else ["xdg-open"]
+            self.run([*browser, web[0]])
+        elif self.props.get("ItemIsMenu"):
             self.start()
         else:
             self.call("Activate", x, y, self.start)
@@ -303,6 +317,10 @@ class Item:
             # an interpreter alone would open nothing
             if os.path.basename(cmd[0]).startswith(("python", "bash", "sh", "node", "java", "perl")):
                 return
+        self.run(cmd)
+
+    @staticmethod
+    def run(cmd):
         try:
             subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
@@ -312,7 +330,7 @@ class Item:
     @staticmethod
     def float(wins):
         """Tiled windows become floating ones in the middle, at most 80 % of the workspace."""
-        for win, floating, full, r, ws in wins:
+        for win, floating, full, r, ws, _title in wins:
             if floating or full or not ws:
                 continue
             cmd = "[id=%d] floating enable" % win
