@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Variable refresh rate (G-SYNC / FreeSync) only while a game runs (dotfiles.conf `vrr = game`).
-# With VRR on all the time, NVIDIA holds the monitor's refresh back when only the pointer moves:
-# the desktop feels like 60 Hz. And GameMode (gamemoded, when installed) for every Steam game:
-# CPU governor "performance", higher priority, while it runs; no launch option needed.
+# Variable refresh rate (G-SYNC / FreeSync) only while a game runs (dotfiles.conf `vrr = game`;
+# `vrr = on` needs none of this: picom never uses VRR, the desktop keeps the full refresh rate,
+# and no mode set darkens the screen when a game starts). And GameMode (gamemoded, when
+# installed) for every Steam game: CPU governor "performance", higher priority, while it runs;
+# no launch option needed.
 #
 # Usage: vrr-game watch            i3 starts this once: VRR on while a Steam game runs (every
 #                                  Steam game has a `reaper SteamLaunch AppId=...` process,

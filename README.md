@@ -232,14 +232,16 @@ open shells on their next start (also the new cursor). Idle times and the keyboa
 | Layout | `bar_height`, `border_width`, `gaps`, `terminal_opacity`, `terminal_padding_x`, `terminal_padding_y`, `cursor_style` (`light`, `dark`, `accent`), `cursor_size` |
 | Bar | `bar_hide` (capsules to leave out), `temperature_sensor` (`auto`, `none` or a sensor name), `fan_sensor` (`auto`, `none` or e.g. `nct6797:fan2`), `backlight` (`auto`, `none`, `ddc` for external monitors over DDC/CI, or a device) |
 | Input | `mouse_acceleration` (`flat`, `adaptive`), `mouse_speed`, `touchpad_tap`, `touchpad_natural_scroll`, `touchpad_acceleration`, `touchpad_speed` (`auto` leaves a setting to libinput or your Xorg config), `keyboard_layout` (`auto` = the system's), `display_key` (what the XF86Display key does: `display`, `bluetooth`, `none`) |
-| Behaviour | `terminal`, `wallpaper` (empty: the background color), `screenshot_dir` (`auto`: your pictures folder), `compositor` (`auto`, `glx`, `egl`, `xrender`, `off`; with NVIDIA picom runs without frame pacing: no hang and no flicker when a window is moved or resized), `vrr` (`auto`, `on`, `game`: G-SYNC / FreeSync only while a game runs, see below), `screensaver_after`, `lock_after`, `display_off_after` |
+| Behaviour | `terminal`, `wallpaper` (empty: the background color), `screenshot_dir` (`auto`: your pictures folder), `compositor` (`auto`, `glx`, `egl`, `xrender`, `off`; with NVIDIA picom runs without frame pacing: no hang and no flicker when a window is moved or resized), `vrr` (`auto`, `on`, `game`: G-SYNC / FreeSync always or only while a game runs, see below), `screensaver_after`, `lock_after`, `display_off_after` |
 
 **Variable refresh rate** (`vrr`, NVIDIA on X11): `on` switches G-SYNC Compatible on also for Adaptive-Sync /
-FreeSync monitors NVIDIA has not validated. With VRR on all the time the driver holds the refresh back when only the
-pointer moves, so the desktop feels like 60 Hz: `game` switches it on only while a game runs. `vrr-game watch` (started
-by i3) sees every Steam game by itself (its `reaper SteamLaunch` process); a game from elsewhere runs as
-`vrr-game COMMAND`. The monitor goes dark for a moment at the start and the end. picom never gets VRR
-(`__GL_GSYNC_ALLOWED=0`), games bypass it (`unredir-if-possible`).
+FreeSync monitors NVIDIA has not validated; the desktop keeps the full refresh rate, because picom never gets VRR
+(`__GL_GSYNC_ALLOWED=0`) and fullscreen games bypass it (`unredir-if-possible`). That is the recommended setting: VRR
+changes are mode sets, with `on` nothing switches. `game` switches it on only while a game runs (for a compositor
+that would use VRR): `vrr-game watch` (started by i3) sees every Steam game by itself (its `reaper SteamLaunch`
+process), a game from elsewhere runs as `vrr-game COMMAND`; the monitor goes dark for a moment when a game, or its
+launcher, starts and ends. Above the monitor's refresh rate VRR ends and the picture tears without V-Sync: in games
+turn V-Sync on, or limit the frame rate a little below the refresh rate (117 at 120 Hz).
 
 Other commands: `dotfiles check`, `dotfiles get accent`, `dotfiles list` (also shows what was detected:
 `temperature_path`, `backlight_device`, `bar_modules_right`, ...).
