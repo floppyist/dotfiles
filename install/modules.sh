@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord streaming firewall containers dualboot fixes kernel autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -133,6 +133,13 @@ it up to date by itself. x86_64 with glibc only."
 M_PKGS[discord]="libnotify libXScrnSaver nss gtk+3"
 M_STEPS[discord]="links"
 
+M_TITLE[signal]="Agent through Signal"
+M_DESC[signal]="The coding agent pi on this PC, controlled from the phone through a Signal chat only you are in \
+(scripts/signal-agent). Installs signal-cli from its project, version and checksum pinned, into your home \
+directory. Nothing runs before you link your account: signal-agent setup. Whoever has your unlocked phone can \
+then do what your user can do on this PC, so it is only installed when you choose it."
+M_STEPS[signal]="links"
+
 M_TITLE[streaming]="Streaming"
 M_DESC[streaming]="OBS Studio (recording, streaming). On Void (x86_64, glibc) also Sunshine: streams the desktop \
 and games to Moonlight on another device in the home network, encoded by the graphics card. Its release \
@@ -250,6 +257,11 @@ mod_pkgs() {
     if [[ $1 == discord ]]; then
         MP=()
         [[ $LIBC == glibc && $ARCH == x86_64* ]] && MP=(libnotify libXScrnSaver nss gtk+3 @bin:discord)
+        return
+    fi
+    if [[ $1 == signal ]]; then
+        MP=()
+        [[ $LIBC == glibc && $ARCH == x86_64* ]] && MP=(@bin:signal-cli)
         return
     fi
     if [[ $1 == streaming ]]; then
@@ -373,6 +385,8 @@ mods_default() {
     [[ $DISTRO == void ]] || { SEL[firewall]=0; M_OFF[firewall]="Void only"; }
     # a long build: only when asked for (also not in `all`)
     SEL[kernel]=0; M_OFF[kernel]="optional"
+    # remote control: likewise
+    SEL[signal]=0; M_OFF[signal]="optional"
     DUAL_TARGET="" DUAL_DISK="" WIN_ISO=""
     (( ${#OTHER_OS[@]} )) || { SEL[dualboot]=0; M_OFF[dualboot]="no other system found"; }
     local f

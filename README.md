@@ -401,6 +401,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Music** | `mpv mpv-mpris playerctl ffmpeg chafa python3-Pillow` | Void: links the MPRIS plugin into `~/.config/mpv/scripts` (Void installs it where mpv does not look; without it the music capsule does not see mpv) |
 | **Tools** | `htop xdg-utils` | |
 | **Discord** (x86_64 with glibc) | Discord's own launcher 1.0.176 into `~/.local/opt`, with `libXScrnSaver nss` | it downloads the program on the first start and updates itself |
+| **Agent through Signal** (optional, x86_64 with glibc) | `signal-cli` 0.14.11 into `~/.local/opt` | nothing runs before `signal-agent setup` links your account; see [Security notes](#security-notes) |
 | **Streaming** | `obs`; on Void (x86_64, glibc) also Sunshine 2026.914.233613, the project's AppImage unpacked into `~/.local/opt` | Sunshine: udev rule and the module `uhid` for virtual input devices. It runs when you start it (Rofi: Sunshine); settings and pairing with Moonlight: `https://localhost:47990` |
 | **Firewall** (Void only) | `nftables` | `/etc/nftables.conf`: outgoing everything, incoming only answers, ping, DHCP, and SSH, Steam and Sunshine from the home network; Docker containers reach the network, nothing new from outside reaches them. Rules that are there already are kept as `nftables.conf.before-dotfiles` |
 | **Containers** | `docker docker-compose docker-buildx`, with the proprietary NVIDIA driver `nvidia-container-toolkit` | enables the service `docker`, your user in the group `docker`; NVIDIA: the runtime in `/etc/docker/daemon.json` (`--gpus all`) and the CDI description `/etc/cdi/nvidia.yaml` (`--device nvidia.com/gpu=all`), made again after a driver update |
@@ -638,6 +639,14 @@ repository.
 - The installer runs as your user and asks for sudo once; it drops the permission again when it ends (`sudo -k`). The font download and the programs from upstream (fzf, Neovim, tree-sitter, i3lock-color, xss-lock, xbanish) are checked against fixed SHA-256 sums, the kernel source and the ISOs of a second system against the pinned keys of their signers. A step that is running when you press <kbd>Ctrl</kbd> <kbd>c</kbd> or close the terminal finishes first, so a package transaction is never cut off halfway.
 - `dotfiles.conf` values end up in configs that can run commands (i3, Polybar, tmux, shell), so `dotfiles apply` only accepts strict patterns (colors `#rrggbb`, numbers in a range, fonts and paths without quotes or shell characters).
 - A command typed with a leading space is not saved in the bash history.
+
+**The agent through Signal** (`scripts/signal-agent`, optional): the coding agent `pi` on the PC, used from the phone in a
+Signal group you are alone in. `signal-agent setup` shows a QR code for Signal's *Linked devices* and makes the
+group; from then on it runs with the desktop session. It opens no port and only takes messages your own devices wrote
+into that group; with a second member, an invitation or a group link it stops listening. The agent has the rights of your
+user, not root (membership in the group `docker` is as good as root). So your phone's lock is what protects the PC;
+when it is lost: `signal-agent remove`, or remove the linked device in Signal. The keys of the linked
+device are in `~/.local/share/signal-cli`, readable only by you.
 
 ## Troubleshooting
 

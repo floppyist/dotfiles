@@ -173,7 +173,7 @@ def put(s, y, x, text, attr=0):
     try:
         s.addstr(y, x, clip(text, w - x), attr)
     except curses.error:
-        pass  # rechte untere Ecke wirft Fehler, Zeichen wird trotzdem gesetzt
+        pass  # the bottom right corner raises an error, the character is drawn anyway
 
 
 def draw_box(s, y, x, h, w, segs, battr):

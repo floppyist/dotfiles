@@ -39,6 +39,11 @@ UP_KIND[discord]=bin UP_VER[discord]=1.0.176 UP_LINK[discord]=discord
 UP_URL[discord:x86_64]=https://dl.discordapp.net/apps/linux/1.0.176/discord-1.0.176.tar.gz
 UP_SHA[discord:x86_64]=f54b02eb9b7778a4d7a4524ab7729f61ed3549a856f3e86333012d4456ce4dfc
 
+# signal-cli: Signal without its app, for scripts/signal-agent (native build, no Java)
+UP_KIND[signal-cli]=bin UP_VER[signal-cli]=0.14.11 UP_LINK[signal-cli]=signal-cli
+UP_URL[signal-cli:x86_64]=https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11-Linux-native.tar.gz
+UP_SHA[signal-cli:x86_64]=ec27e647a24fc308fa538bdedc5e47bb3029d4736993f3a067e5ffa3b834310a
+
 # Sunshine: streams the desktop to Moonlight. The AppImage, unpacked (no FUSE needed)
 UP_KIND[sunshine]=bin UP_VER[sunshine]=2026.914.233613 UP_LINK[sunshine]=sunshine
 UP_URL[sunshine:x86_64]=https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine_2026.914.233613_x86_64.AppImage
@@ -142,6 +147,7 @@ up_install_bin() {
     mkdir -p "$dest.new" || { rm -rf "$tmp"; return 1; }
     case $n in
         fzf)         tar -xzf "$tmp/dl" -C "$dest.new" fzf ;;
+        signal-cli)  tar -xzf "$tmp/dl" -C "$dest.new" signal-cli ;;
         discord)     tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         neovim)      tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         tree-sitter) gzip -dc "$tmp/dl" > "$dest.new/tree-sitter" && chmod 755 "$dest.new/tree-sitter" ;;
