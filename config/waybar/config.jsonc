@@ -65,7 +65,7 @@
         "hide-empty-text": true,
         "format": " {} ",
         "tooltip": false,
-        "on-click": "playerctl play-pause",
+        "on-click": "~/.local/bin/polybar-music.sh --click",
         "on-click-right": "playerctl next"
     },
 

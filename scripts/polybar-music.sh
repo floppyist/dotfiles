@@ -5,6 +5,9 @@
 # position changes. While playing that is once per second (the countdown), while paused
 # or stopped nothing at all, so the module costs nothing when no music runs.
 #
+# polybar-music.sh --click: play/pause, or as a guest in Muxy a vote to skip the host's song (the
+# host decides by its rules: alone at once, else when the majority has voted).
+#
 # Track titles come from websites (browser MPRIS) and media files, so they are untrusted:
 # - they go through polybar_safe (lib/polybar.sh).
 # - Numbers are validated before bash arithmetic (it evaluates expressions recursively).
@@ -13,6 +16,55 @@ set -u
 DF_ACCENT="#cc241d" DF_MUTED="#7c6f64"
 # shellcheck source=/dev/null
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
+
+# Muxy as the guest of another MUXY: the host's song instead of the local one. Muxy keeps it in
+# muxy-host-PID as long as it has joined: status, position, length, the time the position was right
+# (all in microseconds), title. -> host_line (empty: not a guest)
+host_song() {
+    local f
+    host_line=""
+    for f in "${XDG_RUNTIME_DIR:-/nonexistent}"/muxy-host-*; do
+        [[ ${f##*-} =~ ^[0-9]+$ && -O $f && -d /proc/${f##*-} ]] || continue
+        IFS= read -r host_line 2>/dev/null < "$f" && [[ -n $host_line ]] && return 0
+    done
+    host_line=""
+    return 1
+}
+
+# One vote to skip, with the address and the guest token Muxy keeps in its settings
+vote_skip() {
+    local text
+    text=$(python3 - "${XDG_CONFIG_HOME:-$HOME/.config}/muxy/settings.json" <<'EOF'
+import json, os, sys, urllib.parse, urllib.request
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        s = json.load(f)
+    base = s["guestLast"] if "://" in s["guestLast"] else "http://" + s["guestLast"]
+    nick = {"nick": s.get("guestNick") or os.environ.get("USER", "")}
+
+    def ask(path, form=None):
+        body = urllib.parse.urlencode(form).encode() if form else None
+        r = urllib.request.Request(base + path, body, {"X-Muxy-Id": s["guestToken"], "Accept": "application/json"})
+        with urllib.request.urlopen(r, timeout=5) as a:
+            return json.load(a)
+
+    if not ask("/status?" + urllib.parse.urlencode(nick)).get("limits", {}).get("skipVote", True):
+        print("The host has switched skip votes off")
+    else:
+        v = ask("/skip", nick)
+        # (votes used up: the song is skipped)
+        print("Vote %d of %d" % (v["votes"], v["needed"]) if v["voted"] else "Skipped" if v["votes"] == 0 else "Not allowed")
+except (OSError, ValueError, KeyError):
+    print("The host does not answer")
+EOF
+    )
+    notify-send -a muxy -t 2500 "Skip" "$text" >/dev/null 2>&1
+}
+
+if [[ ${1:-} == --click ]]; then
+    if host_song; then vote_skip; else playerctl play-pause; fi
+    exit 0
+fi
 
 # polybar_safe, truncate (next to this script, also without ~/.local/bin in PATH)
 # shellcheck source=lib/polybar.sh
@@ -69,20 +121,6 @@ show() {
 SEP=$'\x1f'
 declare -A p_status p_pos p_len p_title p_seq
 seq=0 best_player=""
-
-# Muxy as the guest of another MUXY: the host's song instead of the local one. Muxy keeps it in
-# muxy-host-PID as long as it has joined: status, position, length, the time the position was right
-# (all in microseconds), title. -> host_line (empty: not a guest)
-host_song() {
-    local f
-    host_line=""
-    for f in "${XDG_RUNTIME_DIR:-/nonexistent}"/muxy-host-*; do
-        [[ ${f##*-} =~ ^[0-9]+$ && -O $f && -d /proc/${f##*-} ]] || continue
-        IFS= read -r host_line 2>/dev/null < "$f" && [[ -n $host_line ]] && return 0
-    done
-    host_line=""
-    return 1
-}
 
 show_host() {
     local status pos len at title now=${EPOCHREALTIME//[.,]/}
