@@ -70,6 +70,27 @@ SEP=$'\x1f'
 declare -A p_status p_pos p_len p_title p_seq
 seq=0 best_player=""
 
+# Muxy as the guest of another MUXY: the host's song instead of the local one. Muxy keeps it in
+# muxy-host-PID as long as it has joined: status, position, length, the time the position was right
+# (all in microseconds), title. -> host_line (empty: not a guest)
+host_song() {
+    local f
+    host_line=""
+    for f in "${XDG_RUNTIME_DIR:-/nonexistent}"/muxy-host-*; do
+        [[ ${f##*-} =~ ^[0-9]+$ && -O $f && -d /proc/${f##*-} ]] || continue
+        IFS= read -r host_line 2>/dev/null < "$f" && [[ -n $host_line ]] && return 0
+    done
+    host_line=""
+    return 1
+}
+
+show_host() {
+    local status pos len at title now=${EPOCHREALTIME//[.,]/}
+    IFS=$SEP read -r status pos len at title <<< "$host_line"
+    [[ $status == Playing && $pos =~ ^[0-9]{1,15}$ && $at =~ ^[0-9]{1,17}$ ]] && pos=$(( 10#$pos + now - 10#$at ))
+    show "$status" "$pos" "$len" "$title"
+}
+
 # the player to show -> best_player (empty: none)
 choose() {
     local n rank r bs=-1
@@ -109,6 +130,11 @@ update() {
 }
 
 refresh() {
+    if host_song; then
+        blank_wait=0
+        show_host
+        return 0
+    fi
     choose
     if [[ -n $best_player ]]; then
         blank_wait=0
@@ -118,7 +144,7 @@ refresh() {
     fi
 }
 
-blank_wait=0
+blank_wait=0 host_line="" pruned=0
 while true; do
     # --follow keeps running while players come and go; restart it if it ever exits
     exec {src}< <(exec playerctl --all-players --follow metadata \
@@ -126,7 +152,11 @@ while true; do
     pid=$!
     trap 'kill "$pid" 2>/dev/null' EXIT
     while true; do
-        if IFS=$SEP read -r -t "$(( blank_wait ? 2 : 60 ))" name status pos len title <&"$src"; then
+        # as a guest every second (the countdown), else a look every 3 s whether Muxy has joined
+        wait=3
+        (( blank_wait )) && wait=2
+        [[ -n $host_line ]] && wait=1
+        if IFS=$SEP read -r -t "$wait" name status pos len title <&"$src"; then
             update "$name" "$status" "$pos" "$len" "$title"
             refresh
         elif (( $? > 128 )); then
@@ -135,7 +165,7 @@ while true; do
                 blank_wait=0
                 emit ""
             else
-                prune
+                (( SECONDS - pruned >= 60 )) && { prune; pruned=$SECONDS; }
                 refresh
             fi
         else

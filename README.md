@@ -143,7 +143,8 @@ and the duration of commands that took 2 s or longer. The second line is the inp
 
 Tray icons (`tray`): a left click opens the application, always as a floating window, a right click its menu in
 the look of the desktop. The launcher (`launcher`) tags games with "Game" and hides entries nobody starts from there
-(the list `HIDE` in it). Click the WiFi, VPN or Bluetooth capsule for its menu; right-click VPN or Bluetooth to toggle it (VPN: the last
+(the list `HIDE` in it). While [Muxy](https://git.pi/floppyist/muxy) is the guest of another
+Muxy, the music capsule shows the host's song and its time instead of the local one. Click the WiFi, VPN or Bluetooth capsule for its menu; right-click VPN or Bluetooth to toggle it (VPN: the last
 used profile). The Bluetooth menu pairs new devices too ("scan for new devices"; trusted, so headphones reconnect by
 themselves), and headphones still connected from the last session get their music link (A2DP) back when you log in
 (`bt-audio-restore`: otherwise they stay in 16 kHz call quality). Click the IP address to copy it, the music to play/pause (right-click: next), the clock for the
