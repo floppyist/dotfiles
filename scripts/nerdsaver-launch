@@ -6,6 +6,7 @@ import glob
 import importlib.util
 import json
 import os
+import select
 import shlex
 import shutil
 import signal
@@ -40,11 +41,12 @@ LOCKFILE = os.path.join(RUN, "nerdsaver.lock")
 LOGFILE = os.path.join(RUN, "nerdsaver.log")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "nerdsaver", "config")
 
-USAGE = """usage: nerdsaver-launch [--now] [--status] [--stop] [SAVER ARGS...]
+USAGE = """usage: nerdsaver-launch [--now] [--status] [--stop] [--guard] [SAVER ARGS...]
 
   --now      start immediately (ignores inhibitors, short input grace period)
   --status   print configuration, monitors, inhibitors and idle time
   --stop     end a running saver (sway: swayidle's resume, there is no idle time to watch)
+  --guard    stay in the background and count game controllers and fullscreen windows as activity (X11)
 
 SAVER ARGS are passed to nerdsaver, default: music while audio is playing, else cycle 60
 (a plain "cycle [SEC]" counts as default; "cycle SEC NAME..." is used as given)
@@ -668,11 +670,102 @@ def stop_running():
     return 0
 
 
+# Game controllers: X knows only keyboards and pointers, so playing with one counts as idle.
+JS_EVENT = struct.Struct("<IhBB")       # time, value, type, number (linux/joystick.h)
+JS_BUTTON, JS_AXIS, JS_INIT = 0x01, 0x02, 0x80
+STICK_MOVED = 6000                      # of 32767: worn sticks tremble when nobody touches them
+
+
+class Gamepads:
+    def __init__(s):
+        s.open = {}                     # path -> fd
+        s.rest = {}                     # (path, axis) -> the value it was last seen active at
+
+    def scan(s):
+        paths = set(glob.glob("/dev/input/js*"))
+        for path in set(s.open) - paths:
+            s.drop(path)
+        for path in paths - set(s.open):
+            try:
+                s.open[path] = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                pass                    # no permission (yet): udev sets it a moment later
+
+    def drop(s, path):
+        os.close(s.open.pop(path))
+        s.rest = {k: v for k, v in s.rest.items() if k[0] != path}
+
+    def wait(s, timeout):
+        """True if a button was pressed or a stick moved within timeout seconds."""
+        fds = {fd: path for path, fd in s.open.items()}
+        used = False
+        for fd in select.select(list(fds), [], [], timeout)[0]:
+            path = fds[fd]
+            try:
+                data = os.read(fd, JS_EVENT.size * 64)
+            except BlockingIOError:
+                continue
+            except OSError:
+                data = b""
+            if not data:
+                s.drop(path)            # switched off
+                continue
+            for _, value, kind, number in JS_EVENT.iter_unpack(data[:len(data) // JS_EVENT.size * JS_EVENT.size]):
+                key = (path, number)
+                if kind & JS_INIT:      # the state at the time of opening
+                    if kind & JS_AXIS:
+                        s.rest[key] = value
+                elif kind == JS_BUTTON:
+                    used = True
+                elif kind == JS_AXIS and abs(value - s.rest.get(key, 0)) > STICK_MOVED:
+                    s.rest[key] = value
+                    used = True
+        return used
+
+
+def fullscreen_shown():
+    try:
+        i3 = I3()
+        try:
+            return bool(fullscreen_windows(i3.tree(), {w["name"] for w in i3.workspaces() if w.get("visible")}))
+        finally:
+            i3.close()
+    except Exception:
+        return False
+
+
+def guard(cfg, x):
+    """Resets the idle time of X while somebody plays. The check in run_saver is not enough: many Windows games
+    switch the screensaver of X off, then nobody asks it, but the monitor timer goes on; when it switches the
+    monitor off, X reports a forced screensaver and xss-lock locks in the middle of the game."""
+    fd = os.open(os.path.join(RUN, "nerdsaver-guard.lock"), os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    fullscreen = yes(cfg["inhibit_fullscreen"])
+    pads = Gamepads()
+    checked = 0.0
+    while True:
+        used = pads.wait(5.0)
+        time.sleep(0.2)                 # a trembling stick must not keep this loop busy
+        now = time.monotonic()
+        if used:
+            x.reset_saver()
+            time.sleep(5)               # a stick sends hundreds of events per second
+        if now - checked >= 5:
+            checked = now
+            pads.scan()
+            # before the shortest useful saver time (10 s) nothing can happen
+            if fullscreen and (x.idle() or 0) > 8 and not locker_running() and fullscreen_shown():
+                x.reset_saver()
+
+
 def main(argv):
     global VERBOSE
     args = argv[1:]
     flags = set()
-    while args and args[0] in ("--now", "--status", "--stop", "--verbose", "--help", "-h"):
+    while args and args[0] in ("--now", "--status", "--stop", "--guard", "--verbose", "--help", "-h"):
         flags.add(args.pop(0))
     if "--help" in flags or "-h" in flags:
         print(USAGE)
@@ -688,6 +781,8 @@ def main(argv):
         log("cannot open X display")
         print("nerdsaver-launch: cannot open X display", file=sys.stderr)
         return 1
+    if "--guard" in flags:
+        return 0 if WAYLAND else guard(cfg, x)
     fd = os.open(LOCKFILE, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

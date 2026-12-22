@@ -1,0 +1,10 @@
+# The personal folders, all in lower case. Programs that find no entry here create their own (Firefox: ~/Downloads).
+# $HOME/ = no folder of its own, nothing is created.
+XDG_DOWNLOAD_DIR="$HOME/downloads"
+XDG_PICTURES_DIR="$HOME/images"
+XDG_MUSIC_DIR="$HOME/audio"
+XDG_DOCUMENTS_DIR="$HOME/"
+XDG_VIDEOS_DIR="$HOME/"
+XDG_DESKTOP_DIR="$HOME/"
+XDG_TEMPLATES_DIR="$HOME/"
+XDG_PUBLICSHARE_DIR="$HOME/"

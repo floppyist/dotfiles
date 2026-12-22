@@ -44,6 +44,8 @@ exec_always --no-startup-id ~/.local/bin/tray
 # Suspend / `loginctl lock-session`: lock immediately. --transfer-sleep-lock keeps
 # the system awake until the screen is locked, so nothing is visible on resume.
 exec --no-startup-id xss-lock --transfer-sleep-lock --notifier "$HOME/.local/bin/nerdsaver-launch cycle 60" -- "$HOME/.local/bin/lock.sh"
+# Playing is not idling: game controllers and fullscreen windows count as activity
+exec --no-startup-id ~/.local/bin/nerdsaver-launch --guard
 
 mode "nerdsaver" {
     bindsym Mod4+Shift+F12 mode "default"

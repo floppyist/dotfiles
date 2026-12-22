@@ -773,7 +773,8 @@ def fritzbox(c, dry_run=False):
 def candidates():
     """VPN config files in the usual places, newest first (no symlinks, no hidden dirs)."""
     home = os.path.expanduser("~")
-    roots = [(os.path.join(home, "Downloads"), 3), (os.path.join(home, "Documents"), 3),
+    roots = [(os.path.join(home, "Downloads"), 3), (os.path.join(home, "downloads"), 3),
+             (os.path.join(home, "Documents"), 3),
              (os.path.join(home, "Desktop"), 2), (home, 1)]
     found, seen = [], set()
     for root, depth in roots:

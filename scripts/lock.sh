@@ -180,6 +180,9 @@ trap 'pause_notifications false' EXIT
 # xss-lock kills the locker when the session is unlocked from outside (loginctl unlock-session)
 trap 'kill_i3lock; exit 0' TERM INT HUP
 
+ERRORS=/dev/null
+[[ -n ${XDG_RUNTIME_DIR-} && -O $XDG_RUNTIME_DIR ]] && ERRORS=$XDG_RUNTIME_DIR/lock-error.log
+
 pause_notifications true
 
 if [[ -e /dev/fd/${XSS_SLEEP_LOCK_FD:--1} ]]; then
@@ -190,10 +193,17 @@ if [[ -e /dev/fd/${XSS_SLEEP_LOCK_FD:--1} ]]; then
     exec {XSS_SLEEP_LOCK_FD}<&-
     while pgrep -xu "$EUID" i3lock >/dev/null; do sleep 1; done
 else
-    # Run in the background and wait, so the TERM trap fires immediately
-    i3lock --nofork "${ARGS[@]}" &
-    wait $!
-    rc=$?
+    # Run in the background and wait, so the TERM trap fires immediately. Several attempts: a game that
+    # holds the pointer or the keyboard makes i3lock give up, and the plain one below is only for
+    # options that i3lock does not know.
+    for _ in 1 2 3; do
+        i3lock --nofork "${ARGS[@]}" 2>"$ERRORS" &
+        wait $!
+        rc=$?
+        (( rc > 0 && rc < 128 )) || break
+        pgrep -xu "$EUID" i3lock >/dev/null && break
+        sleep 0.3
+    done
     # 1..127: i3lock exited with an error before locking (no unlock, no signal)
     if (( rc > 0 && rc < 128 )); then
         i3lock --nofork --color="$BG" &

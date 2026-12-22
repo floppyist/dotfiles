@@ -904,7 +904,7 @@ screen_disk() {
 find_win_isos() {
     local d f
     WIN_FOUND=()
-    for d in "$HOME/Downloads" "$HOME" "$HOME/images" "$HOME/Desktop" "$HOME/Documents"; do
+    for d in "$HOME/Downloads" "$HOME/downloads" "$HOME" "$HOME/images" "$HOME/Desktop" "$HOME/Documents"; do
         [[ -d $d ]] || continue
         while IFS= read -r f; do WIN_FOUND+=("$f"); done < <(find "$d" -maxdepth 2 -type f -iname '*win*.iso' -size +2G 2>/dev/null)
     done
