@@ -241,7 +241,8 @@ changes are mode sets, with `on` nothing switches. `game` switches it on only wh
 that would use VRR): `vrr-game watch` (started by i3) sees every Steam game by itself (its `reaper SteamLaunch`
 process), a game from elsewhere runs as `vrr-game COMMAND`; the monitor goes dark for a moment when a game, or its
 launcher, starts and ends. Above the monitor's refresh rate VRR ends and the picture tears without V-Sync: in games
-turn V-Sync on, or limit the frame rate a little below the refresh rate (117 at 120 Hz).
+turn V-Sync on, or limit the frame rate a little below the refresh rate (117 at 120 Hz). Do not switch on NVIDIA's
+G-SYNC indicator (`ShowGraphicsVisualIndicator`): Proton games with DXVK (Vulkan) stay black with it.
 
 Other commands: `dotfiles check`, `dotfiles get accent`, `dotfiles list` (also shows what was detected:
 `temperature_path`, `backlight_device`, `bar_modules_right`, ...).
