@@ -5,7 +5,7 @@
 # start a program, like polybar's modules. GPU and fan have no polybar module: both bars run these.
 #
 # Usage: bar-sys cpu|temp|gpu|gputemp|memory|fan|date
-#   cpu      "<oct-cpu>  12%" every 2 s; from 85 % icon and value red
+#   cpu      "<oct-cpu>  12%" (always as wide as 100%) every 2 s; from 85 % icon and value red
 #   memory   "<fa-memory>  45%" (used = total - available) every 5 s; from 90 % red
 #   temp     "[52°C]" behind cpu, from dotfiles.conf `temperature_sensor` every 5 s; from 80 °C red
 #   gpu      "<expansion-card>  12%": GPU load every 2 s; from 85 % red
@@ -52,12 +52,16 @@ nap() { read -r -t "$1" -u "$SLEEP" _; }
 # use glyphs get lost in editors and tools)
 ICON_CPU=$'\xef\x92\xbc' ICON_MEM=$'\xee\xbf\x85' ICON_GPU=$'\xf3\xb0\xa2\xae' ICON_FAN=$'\xf3\xb0\x88\x90'
 
-# polybar's label-warn: icon and value red
-warn_text() {   # ICON COLOR VALUE WARN
+# polybar's label-warn: icon and value red. The value is right-aligned in WIDTH cells behind one
+# space (" 100%", "  12%", "   5%"), so the bar does not move when a number gets longer.
+# (The space belongs to the icon: polybar cuts a wide glyph off where its color ends.)
+warn_text() {   # ICON COLOR VALUE WARN [WIDTH]
+    local value
+    printf -v value '%*s' "${5:-4}" "$3"
     if (( $4 )); then
-        printf -v REPLY '%%{F%s}%s%%{F-}%%{F%s}%s%%{F-}' "$DF_RED_HI" "$1" "$DF_RED_HI" "$3"
+        printf -v REPLY '%%{F%s}%s %%{F-}%%{F%s}%s%%{F-}' "$DF_RED_HI" "$1" "$DF_RED_HI" "$value"
     else
-        printf -v REPLY '%%{F%s}%s%%{F-}%s' "$2" "$1" "$3"
+        printf -v REPLY '%%{F%s}%s %%{F-}%s' "$2" "$1" "$value"
     fi
 }
 
@@ -70,7 +74,7 @@ cpu() {
         if (( tot > ptot )); then
             pct=$(( (100 * ((tot - ptot) - (idle - pidle)) + (tot - ptot) / 2) / (tot - ptot) ))
             (( ptot )) || pct=0
-            warn_text "$ICON_CPU  " "$DF_AQUA_HI" "$pct%" $(( pct >= 85 ))
+            warn_text "$ICON_CPU" "$DF_AQUA_HI" "$pct%" $(( pct >= 85 ))
             bar_show "$REPLY"
         fi
         ptot=$tot pidle=$idle
@@ -91,7 +95,7 @@ memory() {
         done < /proc/meminfo
         if (( total > 0 )); then
             pct=$(( (100 * (total - avail) + total / 2) / total ))
-            warn_text "$ICON_MEM  " "$DF_PURPLE_HI" "$pct%" $(( pct >= 90 ))
+            warn_text "$ICON_MEM" "$DF_PURPLE_HI" "$pct%" $(( pct >= 90 ))
             bar_show "$REPLY"
         fi
         nap 5
@@ -165,7 +169,7 @@ gpu_loop() {
 
 gpu_show() {    # load|temp VALUE
     if [[ $1 == load ]]; then
-        warn_text "$ICON_GPU  " "$DF_GREEN_HI" "$2%" $(( $2 >= 85 ))
+        warn_text "$ICON_GPU" "$DF_GREEN_HI" "$2%" $(( $2 >= 85 ))
     else
         temp_text "$2" 83
     fi
@@ -179,7 +183,7 @@ fan() {
         rpm=""
         read -r rpm < "$DF_FAN_PATH" 2>/dev/null
         if [[ $rpm =~ ^[0-9]{1,6}$ ]]; then
-            warn_text "$ICON_FAN  " "$DF_BLUE_HI" "$rpm" $(( rpm == 0 ))
+            warn_text "$ICON_FAN" "$DF_BLUE_HI" "$rpm" $(( rpm == 0 )) 5
             bar_show "$REPLY"
         fi
         nap 5

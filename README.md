@@ -171,6 +171,9 @@ right end, the clock first. `polybar-fit` measures both halves of the bar and hi
 fits, in this order: CPU/GPU/memory/fan, then volume/brightness, then music and updates. They come back as soon as
 there is room again. An empty capsule (the tray without icons) takes no gap.
 
+**Nothing jumps.** Numbers are right-aligned in fields of fixed width, so `5%`, `12%` and `100%` take the same room and the
+capsules on the left stay where they are.
+
 **Nothing polls.** Every module updates when something changes:
 
 | Module | Updated by |
@@ -178,6 +181,7 @@ there is room again. An empty capsule (the tray without icons) takes no gap.
 | Workspaces | Polybar itself (i3 IPC) |
 | Volume | the keys and the mouse wheel push the new value straight into the capsule; changes made elsewhere arrive through `polybar-watch` with `pactl subscribe` (output and server events; PipeWire or PulseAudio). A sound server that starts after the bar (at login) is picked up within a second or two |
 | Brightness | the brightness keys and the mouse wheel (`polybar-msg ... send`, following the glide) |
+| Local AI | `polybar-watch` with llama-swap's event stream (a robot while a model holds graphics memory; click: chat, right click: unload), the picture model within 30 s |
 | Music | `playerctl --follow`: once per second while playing, nothing while paused |
 | WiFi, IP, VPN, Bluetooth, battery | `polybar-watch` with `nmcli monitor`, `ip monitor`, `gdbus monitor` (bluez), `udevadm monitor` (charger, battery); plus a slow fallback refresh |
 | CPU, memory, temperature, clock | sampled inside Polybar (reads `/proc`, starts no programs) |

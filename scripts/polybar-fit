@@ -55,12 +55,11 @@ import unicodedata
 
 # ── layout knowledge (mirrors config.ini) ───────────────────────────────────
 
-# Fixed modules: width in font-0 cells, format padding included. Brightness is often at
-# 100 % ("󰃠  100%" = 7 cells + padding 1 + 1); cpu, memory and temperature are
-# counted with two digits ("  42%", "󱃃 45°C"): a rare 100 % cpu is one cell more, which
-# only eats into the clock's right padding (2 cells), never into the time.
+# Fixed modules: width in font-0 cells, format padding included. Percentages are padded to the
+# width of 100 % (icon + space + 4 cells + padding 1 + 1), the fan to 5 cells; a temperature
+# counts with two digits: the rare third one only eats into the clock's right padding.
 FIXED = {
-    "backlight": 9, "cpu": 8, "memory": 8,
+    "backlight": 8, "cpu": 8, "memory": 8,
     "temp": 7, "gputemp": 7,   # "[45°C]" + one cell on the right (right behind cpu / gpu)
     "gpu": 8,
     "fan": 9,           # "  1200"
@@ -68,7 +67,7 @@ FIXED = {
 }
 # Script modules: (font index of the text, padding cells in font 0). Width from the slot file.
 SLOTS = {
-    "music": (1, 2), "wlan": (0, 2), "ip": (0, 2), "vpn": (0, 2),
+    "music": (1, 2), "ai": (0, 2), "wlan": (0, 2), "ip": (0, 2), "vpn": (0, 2),
     "bluetooth": (0, 2), "battery": (0, 0), "volume": (0, 2), "updates": (0, 2),
 }
 TRAY_PADDING_CELLS = 2      # [module/tray] format-padding = 1
@@ -80,7 +79,7 @@ I3_MODE_PREFIX = "󰩨 "        # label-mode
 
 # Hidden in this order until the bar fits
 GROUPS = [("cpu", "temp", "gpu", "gputemp", "memory", "fan"), ("volume", "backlight"), ("music", "updates")]
-DEFAULT_ORDER = ("fit music gap-tray tray gap-upd updates gap-net wlan ip vpn bluetooth gap-audio volume "
+DEFAULT_ORDER = ("fit music gap-ai ai gap-tray tray gap-upd updates gap-net wlan ip vpn bluetooth gap-audio volume "
                  "backlight gap-sys cpu temp gpu gputemp memory fan gap-bat battery gap-date date date-long").split()
 
 BLOCK_GAP_PX = 20           # polybar renderer: space between the left and the right block

@@ -1,7 +1,7 @@
 // waybar  ·  status line on sway, the twin of ~/.config/polybar/config.ini
 //
 // Layout: workspaces on the left, grouped "capsules" on the right
-//         [music] tray [updates] [wifi ip vpn bluetooth] [volume brightness]
+//         [music] [ai] tray [updates] [wifi ip vpn bluetooth] [volume brightness]
 //         [cpu [temp] gpu [temp] ram fan]
 //         [battery] [clock]
 // The modules are the polybar scripts: they print polybar's format, and scripts/lib/bar.sh turns
@@ -88,6 +88,17 @@
         "tooltip": false,
         "on-click": "~/.local/bin/polybar-ip.sh --copy"
     },
+    // the local AI: a robot while a model holds graphics memory. Click: chat, right click: unload
+    "custom/ai": {
+        "exec": "exec ~/.local/bin/polybar-watch --slot ai 30 ~/.local/bin/polybar-ai.sh --status -- ~/.local/bin/polybar-ai.sh --events",
+        "return-type": "json",
+        "hide-empty-text": true,
+        "format": " {} ",
+        "tooltip": false,
+        "on-click": "~/.local/bin/ai open",
+        "on-click-right": "~/.local/bin/polybar-ai.sh --unload"
+    },
+
     "custom/updates": {
         // pending package updates, hidden when there are none (or offline). Checked every 2 hours;
         // click: the update in a floating terminal (counted again after it), right click: count now

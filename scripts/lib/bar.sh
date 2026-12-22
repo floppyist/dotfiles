@@ -21,7 +21,7 @@
 
 BAR_NAME="" BAR_JSON=0 BAR_DIR="" BAR_LAST="" BAR_SHOWN="" BAR_KEY="" BAR_PREFIX=""
 BAR_HIDDEN=0 BAR_LEAD=0 BAR_LONG=0 BAR_CLASS=""
-BAR_LEAD_DEFAULT=" music updates wlan volume cpu battery date "
+BAR_LEAD_DEFAULT=" music ai updates wlan volume cpu battery date "
 
 # bar_init NAME: called once, before the first bar_show
 bar_init() {

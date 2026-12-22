@@ -64,9 +64,9 @@ YES_NO = ["yes", "no"]
 
 # The right half of the bar (polybar modules-right). Capsules start with a gap module;
 # `bar_hide` and missing hardware take modules out, a capsule left empty loses its gap.
-BAR_RIGHT = ("fit music gap-tray tray gap-upd updates gap-net wlan ip vpn bluetooth gap-audio volume "
+BAR_RIGHT = ("fit music gap-ai ai gap-tray tray gap-upd updates gap-net wlan ip vpn bluetooth gap-audio volume "
              "backlight gap-sys cpu temp gpu gputemp memory fan gap-bat battery gap-date date date-long").split()
-BAR_OPTIONAL = ["music", "tray", "updates", "wlan", "ip", "vpn", "bluetooth", "volume", "backlight",
+BAR_OPTIONAL = ["music", "ai", "tray", "updates", "wlan", "ip", "vpn", "bluetooth", "volume", "backlight",
                 "cpu", "temp", "gpu", "gputemp", "memory", "fan", "battery"]
 # temperature_sensor = auto: the first of these hwmon drivers / thermal zone types
 TEMP_SENSORS = ["k10temp", "zenpower", "coretemp", "cpu_thermal", "cpu-thermal", "soc_thermal",
@@ -468,6 +468,9 @@ def fan_sensor(choice):
 def bar_modules(c, temp, backlight, gpu="", fan=""):
     """polybar modules-right without the hidden modules and the gaps of empty capsules."""
     drop = set(c["bar_hide"].split())
+    # the local AI stack is not installed (its command links itself into ~/.local/bin)
+    if not (shutil.which("ai") or os.path.exists(os.path.join(HOME, ".local", "bin", "ai"))):
+        drop.add("ai")
     if not temp:
         drop.add("temp")
     if not backlight:
@@ -502,7 +505,7 @@ SWAY_DISPLAY_KEY = {
     "none": "# XF86Display is not bound (display_key = none)",
 }
 # polybar module -> waybar module (config/waybar/config.jsonc); gaps are CSS there (class "lead")
-WAYBAR_MODULE = {"fit": "custom/fit", "music": "custom/music", "tray": "tray", "wlan": "custom/wlan",
+WAYBAR_MODULE = {"fit": "custom/fit", "music": "custom/music", "ai": "custom/ai", "tray": "tray", "wlan": "custom/wlan",
                  "ip": "custom/ip", "vpn": "custom/vpn", "bluetooth": "custom/bluetooth",
                  "volume": "custom/volume", "backlight": "custom/backlight", "cpu": "custom/cpu",
                  "memory": "custom/memory", "temp": "custom/temp", "gpu": "custom/gpu", "gputemp": "custom/gputemp",

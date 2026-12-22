@@ -1,15 +1,16 @@
 # shellcheck shell=bash
 # Shared by volume.sh (keys, mouse wheel) and polybar-volume.sh (the capsule). Sourced.
 
-# The capsule text for volume $1 (percent) and mute state $2 (yes/no) -> stdout
+# The capsule text for volume $1 (percent) and mute state $2 (yes/no) -> stdout. Always as wide
+# as 100 % ("mute" too), so the bar does not move
 volume_text() {
     local vol=$1 icon
     if [[ $2 == yes ]]; then
-        printf '%%{F%s}󰝟  mute%%{F-}\n' "${DF_MUTED:-#7c6f64}"
+        printf '%%{F%s}󰝟 mute%%{F-}\n' "${DF_MUTED:-#7c6f64}"
         return
     fi
     if (( vol >= 66 )); then icon=󰕾; elif (( vol >= 33 )); then icon=󰖀; else icon=󰕿; fi
-    printf '%%{F%s}%s  %%{F-}%s%%\n' "${DF_BLUE_HI:-#83a598}" "$icon" "$vol"
+    printf '%%{F%s}%s %%{F-}%4s\n' "${DF_BLUE_HI:-#83a598}" "$icon" "$vol%"
 }
 
 # Volume of the default output (the loudest channel) and its mute state -> VOL, MUTE (yes/no).

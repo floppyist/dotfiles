@@ -73,6 +73,10 @@ LOW=$(( (MIN * MAX + 50) / 100 ))
 # directory, not the runtime one: the backlight stays low across logins, the gamma does not.
 OFF_FILE=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/backlight-off
 
+# $1 right-aligned in 4 cells, as wide as 100 %: the bar does not move. No-break spaces: the bars
+# and polybar-msg would drop plain ones at the start.
+field() { local s; printf -v s '%4s' "$1"; printf '%s\n' "${s// /$'\xc2\xa0'}"; }
+
 percent() { P=$(( ($1 * 100 + MAX / 2) / MAX )); }
 now_us() { local t=${EPOCHREALTIME/[.,]/}; NOW=$((10#$t)); }
 
@@ -87,10 +91,10 @@ write_raw() {
 show() {
     local text summary value
     if [[ -e $OFF_FILE ]]; then
-        text="%{F$DF_MUTED}off%{F-}" summary="󰃠  Display off" value=0
+        text="%{F$DF_MUTED}$(field off)%{F-}" summary="󰃠  Display off" value=0
     else
         percent "$1"
-        value=$P text="$P%" summary="󰃠  Brightness  $P%"
+        value=$P text=$(field "$P%") summary="󰃠  Brightness  $P%"
     fi
     capsule "$text" 8>&- 9>&- &
     notify-send -a osd -u low -h string:x-dunst-stack-tag:brightness -h "int:value:$value" \
@@ -413,7 +417,7 @@ if (( DDC )); then
             ;;
         --restore) ;;
         *)
-            private_run && ddc_get && echo "$VAL%" || echo ""
+            private_run && ddc_get && field "$VAL%" || echo ""
             ;;
     esac
     exit 0
@@ -441,10 +445,10 @@ case "${1:-}" in
         (( new < LOW )) && new=$LOW
         write_raw "$new"
         private_run && rm -f "$STATE"
-        capsule "$was%"
+        capsule "$(field "$was%")"
         ;;
     *)
         percent "$CURR"
-        if [[ -e $OFF_FILE ]]; then echo "%{F$DF_MUTED}off%{F-}"; else echo "$P%"; fi
+        if [[ -e $OFF_FILE ]]; then echo "%{F$DF_MUTED}$(field off)%{F-}"; else field "$P%"; fi
         ;;
 esac

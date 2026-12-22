@@ -13,7 +13,8 @@ ROFI_MENU="$HERE/rofi-menu"
 ICON_ON="󰂱"   # md-bluetooth_connect
 ICON_IDLE="󰂯" # md-bluetooth
 ICON_OFF="󰂲"  # md-bluetooth_off
-DF_BLUE_HI="#83a598" DF_MUTED="#7c6f64"
+ICON_BATTERY=$'\xf3\xb0\x81\xbb' # md-battery_20
+DF_BLUE_HI="#83a598" DF_MUTED="#7c6f64" DF_YELLOW_HI="#fabd2f" DF_RED_HI="#fb4934"
 # shellcheck source=/dev/null
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
 
@@ -24,6 +25,24 @@ powered() { bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; }
 # "MAC Name" lines of connected devices
 connected_devices() {
     bluetoothctl devices Connected 2>/dev/null | sed -n 's/^Device //p'
+}
+
+# Battery of a device in percent, if it tells it (headsets do, through PipeWire) -> stdout
+battery() {
+    bluetoothctl info "$1" 2>/dev/null | sed -n 's/.*Battery Percentage:.*(\([0-9]\{1,3\}\)).*/\1/p'
+}
+
+# "  <battery> 25%" for the emptiest connected device below BATTERY_LOW, red below BATTERY_EMPTY
+BATTERY_LOW=30 BATTERY_EMPTY=15
+low_battery() {
+    local mac pct min=101 color=$DF_YELLOW_HI
+    while read -r mac _; do
+        pct=$(battery "$mac")
+        [[ -n $pct ]] && (( pct < min )) && min=$pct
+    done <<< "$1"
+    (( min < BATTERY_LOW )) || return 0
+    (( min < BATTERY_EMPTY )) && color=$DF_RED_HI
+    printf '  %%{F%s}%s %s%%%%{F-}' "$color" "$ICON_BATTERY" "$min"
 }
 
 # Polybar. Two spaces after the glyph: Nerd Font icons are drawn wider than one cell.
@@ -46,11 +65,8 @@ bt_status() {
     fi
     count=$(wc -l <<< "$list")
     first=$(truncate "$(polybar_safe "$(head -n1 <<< "$list" | cut -d' ' -f2-)")" 20)
-    if (( count > 1 )); then
-        echo "%{F$DF_BLUE_HI}$ICON_ON  %{F-}$first +$((count - 1))"
-    else
-        echo "%{F$DF_BLUE_HI}$ICON_ON  %{F-}$first"
-    fi
+    (( count > 1 )) && first+=" +$((count - 1))"
+    echo "%{F$DF_BLUE_HI}$ICON_ON  %{F-}$first$(low_battery "$list")"
 }
 
 SCAN_S=8
@@ -146,7 +162,8 @@ for line in "${DEVICES[@]}"; do
     name=${line#* }
     name=${name//[[:cntrl:]]/}
     if grep -qxF "$mac" <<< "$CONNECTED"; then
-        LABELS+=("●  $name")
+        pct=$(battery "$mac")
+        LABELS+=("●  $name${pct:+  $pct%}")
     else
         LABELS+=("○  $name")
     fi
