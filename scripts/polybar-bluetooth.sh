@@ -91,8 +91,8 @@ is_paired() { bluetoothctl info "$1" 2>/dev/null | grep -q 'Paired: yes'; }
 
 # Trust, then pair (bond): a paired and trusted device reconnects on its own (e.g. a headset when
 # it is switched on). Trust first: right after pairing a headset connects its audio profiles by
-# itself, and BlueZ asks an agent to allow that for a device it does not trust yet; there is no
-# agent here (no blueman), so it refuses and the headset hangs up.
+# itself, and BlueZ asks an agent to allow that for a device it does not trust yet; our
+# agent (bt-agent) only says yes to trusted devices, otherwise the headset hangs up.
 pair_device() {
     local mac=$1 name=$2 _
     # BlueZ forgets scanned devices 30 s after the scan: look again if the menu took longer
@@ -100,7 +100,7 @@ pair_device() {
         bluetoothctl --timeout 6 scan on >/dev/null 2>&1
     fi
     notify "Pairing" "$name"
-    # Without an agent (no blueman etc.) BlueZ leaves the controller not pairable, and then it pairs
+    # Without a default agent (bt-agent not running) BlueZ leaves the controller not pairable, and then it pairs
     # without bonding: the keys are not stored and the pairing is gone with the first disconnect
     bluetoothctl pairable on >/dev/null 2>&1
     bluetoothctl trust "$mac" >/dev/null 2>&1

@@ -71,6 +71,9 @@ fi
 # whenever they connect (stays running for the session)
 setsid -f "$HERE/bt-audio-restore" >/dev/null 2>&1
 
+# Confirms the pairing of devices chosen in the Bluetooth menu (game controllers need that)
+setsid -f "$HERE/bt-agent" >/dev/null 2>&1
+
 # The coding agent through a Signal chat, only once it is set up (signal-agent setup)
 [[ -s ${XDG_STATE_HOME:-$HOME/.local/state}/signal-agent/state.json ]] &&
     setsid -f "$HERE/signal-agent" run >/dev/null 2>&1
