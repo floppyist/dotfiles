@@ -60,6 +60,12 @@ def as_user(user, *cmd, timeout=60):
     return run("runuser", "-u", user.pw_name, "--", "env", "HOME=" + user.pw_dir, *cmd, timeout=timeout)
 
 
+def may_stop(fan):
+    """True for a fan whose curve starts at 0 (chipset fan) and that is asked for less than 30 %: it rests on purpose."""
+    pwm = re.sub(r"fan(\d+)_input$", r"pwm\1", fan)
+    return read(pwm + "_auto_point1_pwm").strip() == "0" and int(read(pwm) or 255) < 77
+
+
 class Watch:
     def __init__(self, user, state):
         self.user, self.state = user, state
@@ -167,7 +173,7 @@ class Watch:
                 key, rpm = name + ":" + os.path.basename(f)[:-6], int(read(f) or 0)
                 if rpm:
                     fans["seen"][key] = fans["seen"].get(key, 0) + 1
-                elif fans["seen"].get(key, 0) >= 3:
+                elif fans["seen"].get(key, 0) >= 3 and not may_stop(f):
                     self.problem("fan-" + key, "A fan has stopped (%s)" % key, 2)
         self.state["fans"] = fans
         if shutil.which("nvidia-smi"):
