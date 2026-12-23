@@ -117,6 +117,9 @@ bindsym --locked XF86AudioMute exec ~/.local/bin/volume.sh mute
 bindsym --locked XF86AudioMicMute exec ~/.local/bin/volume.sh mic
 bindsym --locked XF86MonBrightnessUp exec ~/.local/bin/polybar-backlight.sh up
 bindsym --locked XF86MonBrightnessDown exec ~/.local/bin/polybar-backlight.sh down
+# Shift with the volume keys or knob: brightness (--wheel: every notch counts on its own)
+bindsym --locked Shift+XF86AudioRaiseVolume exec ~/.local/bin/polybar-backlight.sh up --wheel
+bindsym --locked Shift+XF86AudioLowerVolume exec ~/.local/bin/polybar-backlight.sh down --wheel
 
 # Screenshots: full screen / selected region (both also copied to the clipboard)
 bindsym Print exec ~/.local/bin/screenshot.sh

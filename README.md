@@ -103,6 +103,7 @@ touchpads) is detected, and every guess can be overridden there.
 | <kbd>Super</kbd> <kbd>v</kbd> | VPN menu |
 | <kbd>Print</kbd> / <kbd>Shift</kbd> <kbd>Print</kbd> or <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd> | Screenshot / region screenshot (also copied to the clipboard) |
 | Volume keys, microphone key | 5 % per press (never above 100 %), with an on-screen bar; the microphone key mutes or unmutes the microphone |
+| `Shift` + volume keys (or knob) | brightness, 5 % per step |
 | Brightness keys | 5 % per press (at least one step of the device), with an on-screen bar. The brightness glides to the new value; holding the key ramps smoothly and speeds up (5, 10, 15 … 25 % per repeat: laptop firmware repeats these keys only four times a second). Below 5 % the built-in panel goes dark (0 %) while another monitor is on, e.g. when mirroring; with the panel alone it stops at 5 %. Up, unplugging the other monitor or logging in again brings it back. External monitors (no backlight, `ddcutil` installed): over DDC/CI in 5 % steps, without gliding (a DDC command takes 0.15 s) |
 
 **Region screenshot** (<kbd>Shift</kbd> <kbd>Print</kbd>): the screen freezes and dims, a bar at the top shows the
