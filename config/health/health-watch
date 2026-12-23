@@ -7,7 +7,8 @@
 
 A problem is reported once, again after a week if it is still there, and once more when it is gone.
 What it watches: disk health and space, file system errors, errors of the kernel (disk, graphics card, memory),
-temperatures, a fan that stops, services and containers that do not run, crashes, a server in the network.
+temperatures, a fan that stops, services and containers that do not run, crashes, a backup that
+is overdue, a server in the network.
 Settings: ~USER/.config/health.conf with the line "server = HOST" (reached by SSH without a password; optional).
 """
 import fcntl
@@ -24,7 +25,8 @@ import time
 
 STATE_DIR = os.environ.get("HEALTH_STATE_DIR", "/var/lib/health")
 KERNEL_LOG = os.environ.get("HEALTH_KERNEL_LOG", "/var/log/socklog/everything")
-CPU_MAX, GPU_MAX, FULL = 90, 88, 90
+BACKUP_STATE = "/var/lib/backup/last-success"
+CPU_MAX, GPU_MAX, FULL, BACKUP_DAYS = 90, 88, 90, 3
 WEEK = 7 * 86400
 KERNEL = {      # key: (pattern in a kernel message, what it means)
     "disk-error": (r"I/O error|critical medium error|ata\d+.*failed command|nvme.*(timeout|reset controller)", "A disk reports errors"),
@@ -205,6 +207,19 @@ class Watch:
         if not first and kinds[:2] == ["reboot", "reboot"]:
             self.events.append(("crash", "The PC was not shut down properly last time (crash or power cut)"))
 
+    def backup(self):
+        """The backup reports its own failures, but not that it never starts."""
+        job = "/etc/cron.d/backup"
+        if not os.path.exists(job):
+            return
+        self.checked.add("backup-old")
+        last = float(read(BACKUP_STATE) or os.path.getmtime(job))
+        # after days without the PC it gets the time to catch up first
+        up = float((read("/proc/uptime") or "0").split()[0])
+        if time.time() - last > BACKUP_DAYS * 86400 and up > 2 * 3600:
+            self.problem("backup-old", "The last good backup is %d days old. Details: sudo less /var/log/backup.log"
+                         % ((time.time() - last) / 86400))
+
     def server(self):
         conf = read(self.user.pw_dir + "/.config/health.conf")
         m = re.search(r"^\s*server\s*=\s*([A-Za-z0-9][A-Za-z0-9.-]*)\s*$", conf, re.M)
@@ -254,9 +269,9 @@ class Watch:
     def label(key):
         kind, _, what = key.partition("-")
         return {"space": "space on ", "readonly": "", "ext4": "file system on ", "service": "service ", "container": "container ",
-                "smart": "disk ", "fan": "fan ", "cpu": "temperature of the processor", "gpu": "temperature of the graphics card",
+                "smart": "disk ", "backup": "backup", "fan": "fan ", "cpu": "temperature of the processor", "gpu": "temperature of the graphics card",
                 "server": "server " + ("reachable again" if what == "down" else "disk")}[kind] + (
-                    "" if kind in ("cpu", "gpu", "server") else what)
+                    "" if kind in ("cpu", "gpu", "server", "backup") else what)
 
     def tell(self, lines):
         text = "\n".join(lines)
@@ -299,7 +314,7 @@ def main():
             if "--show" in args or time.time() - state.get("disks", 0) > 3600:
                 w.disks()
                 state["disks"] = time.time()
-            for check in (w.space, w.kernel, w.heat, w.services, w.crash, w.server):
+            for check in (w.space, w.kernel, w.heat, w.services, w.crash, w.backup, w.server):
                 check()
         if "--show" in args:
             print("\n".join([t for t, _ in w.found.values()] + [t for _, t in w.events]) or "everything is fine")

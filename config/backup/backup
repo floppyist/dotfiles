@@ -41,14 +41,19 @@ as_user() {
     if (( EUID )); then "$@"; else runuser -u "$BACKUP_USER" -- env HOME="$USER_HOME" "$@"; fi
 }
 
-# A desktop message, when a session is running (its D-Bus address is the one dunst uses)
-notify() {
-    local pid bus agent=$USER_HOME/.local/bin/signal-agent
-    # into the Signal chat, when that is set up
-    [[ -x $agent && -s $USER_HOME/.local/state/signal-agent/state.json ]] && as_user timeout 240 "$agent" notify "${2:-⚠} Backup: $1"
+# A desktop message, when a session is running (its D-Bus address is the one dunst uses): desktop URGENCY TEXT
+desktop() {
+    local pid bus
     pid=$(pgrep -o -x -u "$BACKUP_USER" dunst) || return 0
     bus=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
-    as_user env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="$bus" notify-send -u "$([[ ${2-} ]] && echo normal || echo critical)" -a Backup "Backup" "$1" || true
+    as_user env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="$bus" notify-send -u "$1" -a Backup "Backup" "$2" || true
+}
+
+# The same into the Signal chat, when that is set up: phone SIGN TEXT
+phone() {
+    local agent=$USER_HOME/.local/bin/signal-agent
+    [[ -x $agent && -s $USER_HOME/.local/state/signal-agent/state.json ]] || return 0
+    as_user timeout 240 "$agent" notify "$1 Backup: $2" || true
 }
 
 stamp() { date +%s > "$STATE/$1"; }
@@ -134,7 +139,8 @@ backup_remote() {
 }
 
 run() {
-    local repo dir first=${REPOS[0]} failed=()
+    local repo dir first=${REPOS[0]} failed=() took
+    SECONDS=0
     exec 9> "$STATE/lock"
     flock -n 9 || { echo "a backup is already running"; return 0; }
     stamp last-attempt
@@ -190,7 +196,8 @@ run() {
         text=$(printf '%s, ' "${failed[@]}"); text=${text%, }
         log "FAILED: $text"
         if (( $(age notified) > 20 * 3600 )); then
-            notify "Failed: $text. Details: sudo less $LOG"
+            desktop critical "Failed: $text. Details: sudo less $LOG"
+            phone "⚠" "Failed: $text. Details: sudo less $LOG"
             stamp notified
         fi
         return 1
@@ -198,8 +205,10 @@ run() {
     stamp last-success
     if [[ -f $STATE/notified ]]; then
         rm -f "$STATE/notified"
-        notify "works again" "✓"
+        phone "✓" "works again"
     fi
+    took=$(( (SECONDS + 59) / 60 ))
+    desktop normal "Finished, $took min"
     log "backup finished"
 }
 

@@ -374,7 +374,8 @@ Notifications are paused while the screen is locked.
 ## Backup
 
 Optional (`./install.sh modules backup`, Void only). Cron starts it once a day as soon as the PC is on; it stays silent
-and reports only when something failed (on the desktop and in the Signal chat; then it tries again every hour).
+and shows a short message on the desktop when it is done. A failure also goes into the Signal chat; it then tries again every
+hour.
 
 - **What:** the home without caches and downloads ([`excludes`](config/backup/excludes)), `/etc`, game saves, the list
   of installed packages and, over SSH, a Gitea server and folders on other computers.
@@ -411,6 +412,7 @@ and sent later (`signal-agent notify TEXT` does the same for scripts of your own
 | Temperatures, fans | CPU from 90 °C, GPU from 88 °C for 10 minutes; a fan that turned and stands still |
 | Services, containers | not running or restarting over and over (not when you stopped them) |
 | The last shutdown | there was none: a crash or a power cut |
+| The backup | the last good one is older than 3 days (although the PC was on) |
 | A server (`server = HOST` in `~/.config/health.conf`) | not reachable for 10 minutes, its disk 90 % full |
 
 `sudo health-watch $USER --show` prints what it finds now. A PC that is off or hangs cannot report anything; it does so
