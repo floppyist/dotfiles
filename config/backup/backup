@@ -43,10 +43,12 @@ as_user() {
 
 # A desktop message, when a session is running (its D-Bus address is the one dunst uses)
 notify() {
-    local pid bus
+    local pid bus agent=$USER_HOME/.local/bin/signal-agent
+    # into the Signal chat, when that is set up
+    [[ -x $agent && -s $USER_HOME/.local/state/signal-agent/state.json ]] && as_user timeout 240 "$agent" notify "${2:-⚠} Backup: $1"
     pid=$(pgrep -o -x -u "$BACKUP_USER" dunst) || return 0
     bus=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
-    as_user env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="$bus" notify-send -u critical -a Backup "Backup" "$1" || true
+    as_user env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="$bus" notify-send -u "$([[ ${2-} ]] && echo normal || echo critical)" -a Backup "Backup" "$1" || true
 }
 
 stamp() { date +%s > "$STATE/$1"; }
@@ -178,7 +180,11 @@ run() {
     fi
 
     rm -rf "$STATE/staging"
-    (( EUID )) || spin_down now
+    if (( ! EUID )); then
+        # the disks are awake now: a look at their health
+        [[ -x /usr/local/sbin/health-watch ]] && /usr/local/sbin/health-watch "$BACKUP_USER" --disks
+        spin_down now
+    fi
     if (( ${#failed[@]} )); then
         local text
         text=$(printf '%s, ' "${failed[@]}"); text=${text%, }
@@ -190,7 +196,10 @@ run() {
         return 1
     fi
     stamp last-success
-    rm -f "$STATE/notified"
+    if [[ -f $STATE/notified ]]; then
+        rm -f "$STATE/notified"
+        notify "works again" "✓"
+    fi
     log "backup finished"
 }
 

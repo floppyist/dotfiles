@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Looks after this PC, run as root by cron every 5 minutes (/etc/cron.d/health, installer module "health").
+
+    health-watch USER            check; problems go to USER's desktop and Signal chat (signal-agent notify)
+    health-watch USER --disks    only the health of the disks (the backup runs this while they are awake)
+    health-watch USER --show     check and print, report nothing
+
+A problem is reported once, again after a week if it is still there, and once more when it is gone.
+What it watches: disk health and space, file system errors, errors of the kernel (disk, graphics card, memory),
+temperatures, a fan that stops, services and containers that do not run, crashes, a server in the network.
+Settings: ~USER/.config/health.conf with the line "server = HOST" (reached by SSH without a password; optional).
+"""
+import fcntl
+import glob
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+STATE_DIR = os.environ.get("HEALTH_STATE_DIR", "/var/lib/health")
+KERNEL_LOG = os.environ.get("HEALTH_KERNEL_LOG", "/var/log/socklog/everything")
+CPU_MAX, GPU_MAX, FULL = 90, 88, 90
+WEEK = 7 * 86400
+KERNEL = {      # key: (pattern in a kernel message, what it means)
+    "disk-error": (r"I/O error|critical medium error|ata\d+.*failed command|nvme.*(timeout|reset controller)", "A disk reports errors"),
+    "fs-error": (r"EXT4-fs (error|\(.*\): (error|Remounting filesystem read-only))", "A file system is damaged"),
+    "hardware-error": (r"\[Hardware Error\]", "The processor or the memory reports a hardware error"),
+    "gpu-error": (r"NVRM: Xid", "The graphics card reports an error"),
+    "out-of-memory": (r"Out of memory: Killed process", "The memory was full, a program was ended"),
+}
+
+
+def run(*cmd, timeout=30):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, errors="replace",
+                           stdin=subprocess.DEVNULL)
+        return r.returncode, r.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return -1, ""
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def as_user(user, *cmd, timeout=60):
+    if os.geteuid():
+        return run(*cmd, timeout=timeout)
+    return run("runuser", "-u", user.pw_name, "--", "env", "HOME=" + user.pw_dir, *cmd, timeout=timeout)
+
+
+class Watch:
+    def __init__(self, user, state):
+        self.user, self.state = user, state
+        self.found = {}         # key: (text, how many checks in a row it takes)
+        self.checked = set()    # prefixes of the keys that were really looked at this time
+        self.events = []        # (key, text): happened once, nothing to wait for
+
+    def problem(self, key, text, after=1):
+        self.found[key] = (text, after)
+
+    # ── checks ──
+
+    def disks(self):
+        if not shutil.which("smartctl"):
+            return
+        known = self.state.setdefault("smart", {})
+        for path in sorted(glob.glob("/sys/block/sd*") + glob.glob("/sys/block/nvme*n*")):
+            name = os.path.basename(path)
+            # a sleeping disk stays asleep: no answer then
+            _, out = run("smartctl", "-n", "standby", "-j", "-i", "-H", "-A", "/dev/" + name)
+            try:
+                d = json.loads(out)
+            except ValueError:
+                continue
+            serial = d.get("serial_number")
+            if not serial or "smart_status" not in d:
+                continue
+            key, label = "smart-" + serial, "%s (%s)" % (d.get("model_name", name), serial[-4:])
+            self.checked.add(key)
+            old, now, bad = known.get(serial), {}, []
+            if not d["smart_status"].get("passed", True):
+                bad.append("it says itself that it is failing")
+            for a in (d.get("ata_smart_attributes") or {}).get("table") or []:
+                if a.get("id") in (5, 197, 198):
+                    now[str(a["id"])] = a["raw"]["value"]
+            nvme = d.get("nvme_smart_health_information_log") or {}
+            if nvme:
+                now["media"] = nvme.get("media_errors", 0)
+                if nvme.get("critical_warning"):
+                    bad.append("critical warning %s" % nvme["critical_warning"])
+                if nvme.get("percentage_used", 0) >= 90:
+                    bad.append("%s %% of its life is used up" % nvme["percentage_used"])
+            if now.get("197") or now.get("198"):
+                bad.append("%d unreadable sectors" % max(now.get("197", 0), now.get("198", 0)))
+            # the numbers of the first look are the baseline: only what gets worse counts
+            base = known.setdefault(serial, now) if old is None else old
+            for k, what in (("5", "replaced sectors"), ("media", "data errors")):
+                if now.get(k, 0) > base.get(k, 0):
+                    bad.append("%s: %d, were %d" % (what, now[k], base.get(k, 0)))
+            if bad:
+                self.problem(key, "Disk %s: %s. Check the backup!" % (label, ", ".join(bad)))
+
+    def space(self):
+        self.checked.update(("space-", "readonly-", "ext4-"))
+        for line in read("/proc/mounts").splitlines():
+            dev, mount, fs, opts = line.split()[:4]
+            mount = mount.replace("\\040", " ")
+            if fs not in ("ext4", "vfat", "btrfs", "xfs") or not dev.startswith("/dev/") or mount == "/var/lib/docker":
+                continue
+            try:
+                s = os.statvfs(mount)
+            except OSError:
+                continue
+            used = 100 * (s.f_blocks - s.f_bfree) / max(1, s.f_blocks - s.f_bfree + s.f_bavail)
+            if used >= FULL:
+                self.problem("space-" + mount, "%s is %d %% full, %.0f GB left" % (mount, used, s.f_bavail * s.f_frsize / 1e9))
+            if "ro" in opts.split(","):
+                self.problem("readonly-" + mount, "%s can only be read any more" % mount)
+        for f in glob.glob("/sys/fs/ext4/*/errors_count"):
+            if read(f) not in ("", "0"):
+                name = f.split("/")[4]
+                self.problem("ext4-" + name, "The file system on %s has errors" % name)
+
+    def kernel(self):
+        """New messages of the kernel since the last check (socklog, UTC timestamps in front)."""
+        last = self.state.get("kernel")
+        files = sorted(glob.glob(KERNEL_LOG + "/@*"))[-1:] + [KERNEL_LOG + "/current"]
+        newest = last or ""
+        for path in files:
+            for line in read(path).splitlines():
+                m = re.match(r"(\S+) kern\.\w+: (.*)", line)
+                if not m or m[1] <= (last or ""):
+                    continue
+                newest = max(newest, m[1])
+                if last is None:
+                    continue        # the first run starts from now
+                for key, (pattern, text) in KERNEL.items():
+                    if re.search(pattern, m[2]) and key not in [k for k, _ in self.events]:
+                        self.events.append((key, "%s: %s" % (text, re.sub(r"[^\x20-\x7e]", "", m[2])[:160])))
+        self.state["kernel"] = newest
+
+    def heat(self):
+        self.checked.update(("cpu-hot", "gpu-hot", "fan-"))
+        boot = read("/proc/sys/kernel/random/boot_id")
+        fans = self.state.get("fans") or {}
+        if fans.get("boot") != boot:
+            fans = {"boot": boot, "seen": {}}
+        for h in glob.glob("/sys/class/hwmon/hwmon*"):
+            name = read(h + "/name")
+            if name in ("k10temp", "coretemp"):
+                t = int(read(h + "/temp1_input") or 0) / 1000
+                if t >= CPU_MAX:
+                    self.problem("cpu-hot", "The processor is at %d °C" % t, 3)
+            for f in glob.glob(h + "/fan*_input"):
+                key, rpm = name + ":" + os.path.basename(f)[:-6], int(read(f) or 0)
+                if rpm:
+                    fans["seen"][key] = fans["seen"].get(key, 0) + 1
+                elif fans["seen"].get(key, 0) >= 3:
+                    self.problem("fan-" + key, "A fan has stopped (%s)" % key, 2)
+        self.state["fans"] = fans
+        if shutil.which("nvidia-smi"):
+            _, out = run("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits")
+            m = re.match(r"\s*(\d+)", out)
+            if m and int(m[1]) >= GPU_MAX:
+                self.problem("gpu-hot", "The graphics card is at %s °C" % m[1], 3)
+
+    def services(self):
+        if os.path.isdir("/var/service") and not os.geteuid():
+            self.checked.add("service-")
+            for path in sorted(glob.glob("/var/service/*")):
+                name = os.path.basename(path)
+                _, out = run("sv", "status", path)
+                m = re.match(r"(\w+): [^:]*: (?:\(pid \d+\) )?(\d+)s", out)
+                # "down" without "want up" was stopped on purpose
+                if not m or m[1] == "finish" or "want up" in out or (m[1] == "run" and int(m[2]) < 20):
+                    self.problem("service-" + name, "The service %s does not run or keeps restarting" % name, 3)
+        if shutil.which("docker"):
+            rc, out = run("docker", "ps", "-a", "--format", "{{.Names}}|{{.State}}|{{.Status}}")
+            if not rc:
+                self.checked.add("container-")
+                for line in out.splitlines():
+                    name, state, status = (line.split("|") + ["", ""])[:3]
+                    if state in ("restarting", "dead") or "(unhealthy)" in status:
+                        self.problem("container-" + name, "The container %s does not work (%s)" % (name, status), 3)
+
+    def crash(self):
+        """The boot before this one had no shutdown."""
+        boot = read("/proc/sys/kernel/random/boot_id")
+        if self.state.get("boot") == boot:
+            return
+        first = "boot" not in self.state
+        self.state["boot"] = boot
+        _, out = run("last", "-x")
+        kinds = [ln.split()[0] for ln in out.splitlines() if ln.startswith(("reboot ", "shutdown "))]
+        if not first and kinds[:2] == ["reboot", "reboot"]:
+            self.events.append(("crash", "The PC was not shut down properly last time (crash or power cut)"))
+
+    def server(self):
+        conf = read(self.user.pw_dir + "/.config/health.conf")
+        m = re.search(r"^\s*server\s*=\s*([A-Za-z0-9][A-Za-z0-9.-]*)\s*$", conf, re.M)
+        if not m:
+            return
+        host = m[1]
+        gw = re.search(r"^default via (\S+)", run("ip", "route")[1], re.M)
+        # without a network of our own the server is not to blame
+        if not gw or run("ping", "-c", "1", "-W", "3", gw[1])[0]:
+            return
+        self.checked.add("server-down")
+        try:
+            socket.create_connection((host, 22), 5).close()
+        except OSError:
+            self.problem("server-down", "%s cannot be reached" % host, 3)
+            return
+        if time.time() - self.state.get("server-disk", 0) > 6 * 3600:
+            rc, out = as_user(self.user, "ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "df -P /")
+            m = re.search(r"\s(\d+)%", out)
+            if not rc and m:
+                self.state["server-disk"] = time.time()
+                self.checked.add("server-full")
+                if int(m[1]) >= FULL:
+                    self.problem("server-full", "The disk of %s is %s %% full" % (host, m[1]))
+
+    # ── what is new ──
+
+    def news(self):
+        now, out, open_ = time.time(), [], self.state.setdefault("open", {})
+        for key, (text, after) in self.found.items():
+            p = open_.setdefault(key, {"count": 0, "told": 0})
+            p["count"], p["text"] = p["count"] + 1, text
+            if p["count"] >= after and now - p["told"] > WEEK:
+                p["told"] = now
+                out.append("⚠ " + text)
+        for key in [k for k in open_ if k not in self.found and k.startswith(tuple(self.checked))]:
+            if open_.pop(key)["told"]:
+                out.append("✓ Fixed: " + self.label(key))
+        told = self.state.setdefault("events", {})
+        for key, text in self.events:
+            if now - told.get(key, 0) > 86400:
+                told[key] = now
+                out.append("⚠ " + text)
+        return out
+
+    @staticmethod
+    def label(key):
+        kind, _, what = key.partition("-")
+        return {"space": "space on ", "readonly": "", "ext4": "file system on ", "service": "service ", "container": "container ",
+                "smart": "disk ", "fan": "fan ", "cpu": "temperature of the processor", "gpu": "temperature of the graphics card",
+                "server": "server " + ("reachable again" if what == "down" else "disk")}[kind] + (
+                    "" if kind in ("cpu", "gpu", "server") else what)
+
+    def tell(self, lines):
+        text = "\n".join(lines)
+        env = ""
+        rc, out = run("pgrep", "-o", "-x", "-u", self.user.pw_name, "dunst")
+        if not rc:
+            for var in read("/proc/%s/environ" % out.strip()).split("\0"):
+                if var.startswith("DBUS_SESSION_BUS_ADDRESS="):
+                    env = var
+        if env:
+            as_user(self.user, "env", "DISPLAY=:0", env, "notify-send", "-a", "health", "-u",
+                    "critical" if "⚠" in text else "normal", socket.gethostname(), text)
+        agent = self.user.pw_dir + "/.local/bin/signal-agent"
+        if os.access(agent, os.X_OK):
+            as_user(self.user, agent, "notify", text, timeout=240)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0].startswith("-") or set(args[1:]) - {"--disks", "--show"}:
+        print(__doc__.strip())
+        return 2
+    try:
+        user = pwd.getpwnam(args[0])
+    except KeyError:
+        return "health-watch: no user " + args[0]
+    os.umask(0o077)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(STATE_DIR + "/lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = STATE_DIR + "/state.json"
+        try:
+            state = json.loads(read(path) or "{}")
+        except ValueError:
+            state = {}
+        w = Watch(user, state)
+        if "--disks" in args:
+            w.disks()
+        else:
+            if "--show" in args or time.time() - state.get("disks", 0) > 3600:
+                w.disks()
+                state["disks"] = time.time()
+            for check in (w.space, w.kernel, w.heat, w.services, w.crash, w.server):
+                check()
+        if "--show" in args:
+            print("\n".join([t for t, _ in w.found.values()] + [t for _, t in w.events]) or "everything is fine")
+            return 0
+        lines = w.news()
+        with open(path + ".new", "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+        os.replace(path + ".new", path)
+    if lines:
+        w.tell(lines)
+    elif os.path.isdir(user.pw_dir + "/.local/state/signal-agent/outbox"):
+        # messages that could not be sent earlier (no network) and no bridge running that would do it
+        as_user(user, user.pw_dir + "/.local/bin/signal-agent", "notify", timeout=240)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

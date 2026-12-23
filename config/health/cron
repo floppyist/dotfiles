@@ -1,0 +1,4 @@
+# Installed by the dotfiles (./install.sh modules health)
+PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+*/5 * * * * root /usr/local/sbin/health-watch @USER@

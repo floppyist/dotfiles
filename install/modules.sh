@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel backup login autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel backup health login autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -198,6 +198,13 @@ restic, run by cron as soon as the PC is on, to /mnt/backup-1 with a copy on /mn
 disks; your own settings: ~/.config/backup.conf). Afterwards keep the output of 'sudo backup key' outside this PC."
 M_PKGS[backup]="restic smartmontools sqlite cronie"
 M_STEPS[backup]="backup"
+
+M_TITLE[health]="Health watch"
+M_DESC[health]="Checks this PC every 5 minutes (disks, space, temperatures, fans, services, containers, errors of the \
+kernel, crashes) and reports a problem once: on the desktop and, with the module signal set up, into the Signal \
+chat. A server to watch: 'server = HOST' in ~/.config/health.conf. Void only."
+M_PKGS[health]="smartmontools cronie"
+M_STEPS[health]="health"
 
 M_TITLE[login]="Login screen"
 M_DESC[login]="LightDM with a login screen that looks like the lock screen, instead of the text login on tty1 \
@@ -401,6 +408,7 @@ mods_default() {
     [[ $INIT == openrc ]] && { SEL[zram]=0;     M_OFF[zram]="not on OpenRC"; }
     [[ $LIBC == glibc && $ARCH == x86_64* ]] || { SEL[discord]=0; M_OFF[discord]="x86_64 with glibc only"; }
     [[ $DISTRO == void ]] || { SEL[firewall]=0; M_OFF[firewall]="Void only"; }
+    [[ $DISTRO == void ]] || { SEL[health]=0; M_OFF[health]="Void only"; }
     [[ $DISTRO == void ]] || { SEL[login]=0; M_OFF[login]="Void only"; }
     [[ -n $DM && $DM != lightdm ]] && { SEL[login]=0; M_OFF[login]="uses $DM"; }
     [[ ${SESSION:-x11} == wayland ]] && { SEL[login]=0; M_OFF[login]="X11 only"; }

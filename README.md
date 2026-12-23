@@ -34,7 +34,7 @@ touchpads) is detected, and every guess can be overridden there.
 | [Components](#components) | [Shell](#shell) | [Installation](#installation) |
 | [Settings](#settings) | [Polybar](#polybar) | [Security notes](#security-notes) |
 | [Idle and lock](#idle-and-lock) | [WiFi and VPN](#wifi-and-vpn) | [Troubleshooting](#troubleshooting) |
-| [Backup](#backup) | [Monitors and scale](#monitors-and-scale) | [Wayland](#wayland) |
+| [Backup](#backup), [Health watch](#health-watch) | [Monitors and scale](#monitors-and-scale) | [Wayland](#wayland) |
 
 ## Design
 
@@ -374,7 +374,7 @@ Notifications are paused while the screen is locked.
 ## Backup
 
 Optional (`./install.sh modules backup`, Void only). Cron starts it once a day as soon as the PC is on; it stays silent
-and shows a message only when something failed (then it tries again every hour).
+and reports only when something failed (on the desktop and in the Signal chat; then it tries again every hour).
 
 - **What:** the home without caches and downloads ([`excludes`](config/backup/excludes)), `/etc`, game saves, the list
   of installed packages and, over SSH, a Gitea server and folders on other computers.
@@ -396,6 +396,25 @@ sudo backup restic dump --tag gitea latest gitea.tar > gitea.tar
 
 After losing the PC: install restic, connect one of the disks and run `restic -r /mnt/backup-1/restic restore latest
 --tag pc --target /somewhere` with the password.
+
+## Health watch
+
+`health-watch` runs as root every 5 minutes and reports a problem **once** (again after a week, and when it is gone): on
+the desktop and, when [the Signal chat](#security-notes) is set up, on the phone. Without a network the message is kept
+and sent later (`signal-agent notify TEXT` does the same for scripts of your own).
+
+| It watches | Reported when |
+| --- | --- |
+| Disks (SMART, hourly and after a backup; sleeping disks are not woken) | failing, unreadable sectors, more replaced sectors than at the first look, an SSD at 90 % of its life |
+| Space and file systems | 90 % full, errors, only readable |
+| Kernel messages | errors of disks, file systems, processor, memory or graphics card; a program ended because the memory was full |
+| Temperatures, fans | CPU from 90 °C, GPU from 88 °C for 10 minutes; a fan that turned and stands still |
+| Services, containers | not running or restarting over and over (not when you stopped them) |
+| The last shutdown | there was none: a crash or a power cut |
+| A server (`server = HOST` in `~/.config/health.conf`) | not reachable for 10 minutes, its disk 90 % full |
+
+`sudo health-watch $USER --show` prints what it finds now. A PC that is off or hangs cannot report anything; it does so
+after the next start.
 
 ## Dependencies
 
@@ -437,6 +456,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Hardware fixes** (on when this machine needs one) | none | kernel parameters for special hardware, chosen in a screen of their own, see [Hardware fixes](#hardware-fixes) |
 | **Custom kernel** (experimental; off by default; Void only) | `base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut` | builds and installs a kernel for this machine, see [Custom kernel](#custom-kernel) |
 | **Backup** (optional, Void only) | `restic smartmontools sqlite cronie` | `config/backup/backup` as `/usr/local/sbin/backup` and `/etc/cron.d/backup`, see [Backup](#backup) |
+| **Health watch** (Void only) | `smartmontools cronie` | `config/health/health-watch` as `/usr/local/sbin/health-watch` and `/etc/cron.d/health`, see [Health watch](#health-watch) |
 | **Login screen** (Void, X11) | `lightdm lightdm-gtk-greeter liblightdm-gobject` | `dotfiles-greeter`: the login in the look of the lock screen (Enter logs in, F11 restarts, F12 shuts down), copied to `/usr/local/lib/dotfiles-greeter` with font and colors: run the module again after changing them. Look at it: `dotfiles-greeter --demo`. The text login stays on Ctrl+Alt+F1; undo: `sudo rm /var/service/lightdm` |
 | **Start the desktop on login** | | `start-session` after logging in on tty1: `startx` or `start-sway`, as `session` says |
 

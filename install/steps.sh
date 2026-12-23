@@ -4,7 +4,7 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel backup login autostart network)
+STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel backup health login autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
@@ -13,7 +13,7 @@ declare -A STEP_TITLE=(
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
-    [theme]="Theme"           [nvim]="Neovim plugins"      [backup]="Backup"  [login]="Login screen"  [autostart]="Start on login"
+    [theme]="Theme"           [nvim]="Neovim plugins"      [backup]="Backup"  [health]="Health watch"  [login]="Login screen"  [autostart]="Start on login"
     [network]="NetworkManager" [kernel]="Custom kernel"
     [dualboot]="Dual boot"    [othersys]="Second system"  [fixes]="Hardware fixes"
 )
@@ -24,9 +24,9 @@ unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
     [update]=12 [packages]=40 [upstream]=6 [font]=4 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
-    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [backup]=1 [login]=1 [autostart]=1 [network]=3
+    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [backup]=1 [health]=1 [login]=1 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [backup]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [backup]=1 [health]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -1090,6 +1090,41 @@ run_backup() {
             as_root install -D -m"$mode" "$src" "$dst" </dev/null || return 1
         done < <(backup_files)
         say "installed the daily backup"
+    fi
+    if ! svc_enabled cronie; then
+        svc_exists cronie || { warn "Service cronie is not installed"; return 1; }
+        svc_enable cronie || return 1
+        say "enabled cronie"
+    fi
+    return 0
+}
+
+# ── Health watch (health) ─────────────────────────────────────────────────────────
+
+HEALTH_BIN=$SYSROOT/usr/local/sbin/health-watch
+HEALTH_CRON=$SYSROOT/etc/cron.d/health
+
+health_cron() { sed "s/@USER@/$(id -un)/" "$DOTFILES/config/health/cron"; }
+
+health_current() {
+    same_file "$DOTFILES/config/health/health-watch" "$HEALTH_BIN" && [[ $(health_cron) == "$(cat "$HEALTH_CRON" 2>/dev/null)" ]]
+}
+
+plan_health() {
+    PLAN=()
+    health_current || PLAN+=("/usr/local/sbin/health-watch and its job /etc/cron.d/health: checks this PC every 5 minutes")
+    svc_enabled cronie || PLAN+=("enable the service cronie")
+    (( ${#PLAN[@]} ))
+}
+
+run_health() {
+    [[ $DISTRO == void ]] || { warn "Health watch: only set up on Void"; return 0; }
+    if ! health_current; then
+        as_root install -D -m755 "$DOTFILES/config/health/health-watch" "$HEALTH_BIN" || return 1
+        as_root mkdir -p "${HEALTH_CRON%/*}" || return 1
+        health_cron | as_root tee "$HEALTH_CRON" >/dev/null || return 1
+        as_root chmod 644 "$HEALTH_CRON" || return 1
+        say "installed the health watch"
     fi
     if ! svc_enabled cronie; then
         svc_exists cronie || { warn "Service cronie is not installed"; return 1; }
