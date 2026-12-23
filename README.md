@@ -387,6 +387,8 @@ hour.
   read the backups.
 - **Gitea server:** install [`gitea-export`](config/backup/gitea-export) there as `/usr/local/sbin/gitea-export` and
   allow only this command: `permit nopass USER as root cmd /usr/local/sbin/gitea-export args` in `/etc/doas.d`.
+  Further folders of the server: one per line in `/etc/gitea-export.paths` there. On Alpine
+  [`config/server/setup.sh`](config/server/setup.sh) does all of it.
 
 ```sh
 sudo backup status                 # last run, snapshots
@@ -417,6 +419,11 @@ and sent later (`signal-agent notify TEXT` does the same for scripts of your own
 
 `sudo health-watch $USER --show` prints what it finds now. A PC that is off or hangs cannot report anything; it does so
 after the next start.
+
+**A server of its own (Alpine, Raspberry Pi):** [`config/server/setup.sh`](config/server/setup.sh) installs the same
+watch there. It also looks at the OpenRC services, the voltage, pages that have to answer (`check = URL`) and network
+outages (`network = yes`), both in `/etc/health.conf`. It reports into a Signal chat of its own, also while the PC is
+off. That chat is only for reading: nothing you write there is carried out.
 
 ## Dependencies
 

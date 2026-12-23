@@ -1,9 +1,12 @@
 #!/bin/sh
-# On the Gitea server as /usr/local/sbin/gitea-export: writes Gitea (repositories, database, settings) and /etc
-# as a tar archive to stdout. Takes no arguments; doas lets the backup run exactly this without a password.
+# On the Gitea server as /usr/local/sbin/gitea-export: writes Gitea (repositories, database, settings), /etc and
+# the folders listed in /etc/gitea-export.paths (one per line, optional) as a tar archive to stdout.
+# SQLite databases are stored as clean copies: Gitea's as gitea.db, the others in databases/, "/" written as "%".
+# Takes no arguments; doas lets the backup run exactly this without a password.
 set -eu
 umask 077
 ini=/etc/gitea/app.ini
+extra=/etc/gitea-export.paths
 value() { sed -n "/^\[$1\]/,/^\[/s/^$2[[:space:]]*=[[:space:]]*//p" "$ini" | head -n 1; }
 db=$(value database PATH); db=${db:-/var/lib/gitea/db/gitea.db}
 repos=$(value repository ROOT)
@@ -11,12 +14,36 @@ repos=$(value repository ROOT)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM PIPE
+mkdir "$tmp/databases"
+skip=$tmp/skip
+printf '%s\n' "${db#/}" "${db#/}-wal" "${db#/}-shm" > "$skip"
 sqlite3 -cmd '.timeout 20000' "$db" ".backup '$tmp/gitea.db'" >&2
 set -- etc var/lib/gitea
 case $repos in '' | /var/lib/gitea/*) ;; /*) set -- "$@" "${repos#/}" ;; esac
+if [ -f "$extra" ]; then
+	while IFS= read -r path; do
+		case $path in /*) ;; *) continue ;; esac
+		path=${path%/}
+		[ -e "$path" ] || { echo "gitea-export: $path does not exist, skipped" >&2; continue; }
+		set -- "$@" "${path#/}"
+		# a database in use must not be copied file by file
+		find "$path" -xdev -type f -name '*.db' -size +0 > "$tmp/found"
+		while IFS= read -r file; do
+			[ "$(head -c 15 "$file")" = "SQLite format 3" ] || continue
+			copy=$tmp/databases/$(printf '%s' "${file#/}" | tr / %)
+			if sqlite3 -readonly -cmd '.timeout 20000' "$file" ".backup '$copy'" >&2 </dev/null; then
+				printf '%s\n' "${file#/}" "${file#/}-wal" "${file#/}-shm" >> "$skip"
+			else
+				# keep the plain file then
+				rm -f "$copy"
+			fi
+		done < "$tmp/found"
+	done < "$extra"
+fi
 rc=0
-tar -cf - --exclude="${db#/}*" --exclude=var/lib/gitea/data/indexers --exclude=var/lib/gitea/data/queues \
-	--exclude=var/lib/gitea/data/tmp --exclude=var/lib/gitea/data/sessions \
-	-C "$tmp" gitea.db -C / "$@" || rc=$?
+tar -cf - --anchored --no-wildcards --exclude-from="$skip" \
+	--exclude=var/lib/gitea/data/indexers --exclude=var/lib/gitea/data/queues --exclude=var/lib/gitea/data/tmp \
+	--exclude=var/lib/gitea/data/sessions --exclude=var/lib/jellyfin/metadata --exclude=var/lib/jellyfin/transcodes \
+	-C "$tmp" gitea.db databases -C / "$@" || rc=$?
 # 1 = a file changed while it was read
 [ "$rc" -le 1 ]

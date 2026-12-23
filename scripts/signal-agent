@@ -9,6 +9,8 @@ Usage:
                            send TEXT into the chat (used by the backup and health-watch); without a
                            network it is kept and sent later. Without TEXT: send what was kept
     signal-agent remove    stop it and delete its keys and settings
+    signal-agent setup --alerts
+                           for a server: only a chat for the messages of `notify`, nothing is taken from it
 
 The chat is a Signal group with you as the only member. In it:
     any text               goes to the agent; while it works: a correction on the way
@@ -28,6 +30,7 @@ Lost phone: remove the device "PC-Agent" in Signal's linked devices, or `signal-
 """
 import concurrent.futures
 import fcntl
+import glob
 import itertools
 import json
 import os
@@ -47,9 +50,29 @@ STATE = os.path.join(STATE_DIR, "state.json")
 LOG = os.path.join(STATE_DIR, "log")
 OUTBOX = os.path.join(STATE_DIR, "outbox")      # messages of other programs, one file each, removed once sent
 ALERTS = os.path.join(STATE_DIR, "alerts.log")  # what was sent from there
+RECEIVED = os.path.join(STATE_DIR, "received")  # alerts only: when Signal last saw this device
 SIGNAL = shutil.which("signal-cli") or HOME + "/.local/bin/signal-cli"
 # the native build takes ASCII for its output whatever the locale says ("?" instead of the QR code)
-SIGNAL_CMD = [SIGNAL, "-Dstdout.encoding=UTF-8", "-Dstdin.encoding=UTF-8", "-Dfile.encoding=UTF-8"]
+ENCODING = ["-Dstdout.encoding=UTF-8", "-Dstdin.encoding=UTF-8", "-Dfile.encoding=UTF-8"]
+
+
+def signal_cmd():
+    try:
+        with open(SIGNAL, "rb") as f:
+            script = f.read(2) == b"#!"
+    except OSError:
+        script = False
+    if not script:
+        return [SIGNAL, *ENCODING]
+    # the Java build of a distribution (Alpine): needs a newer Java than the default one may be
+    os.environ["JAVA_OPTS"] = " ".join(["-Xmx256m", *ENCODING])
+    homes = [(int(m[1]), d) for d in glob.glob("/usr/lib/jvm/java-*") if (m := re.search(r"java-(\d+)", d))]
+    if homes:
+        os.environ["JAVA_HOME"] = max(homes)[1]
+    return [SIGNAL]
+
+
+SIGNAL_CMD = signal_cmd()
 PI = os.environ.get("SIGNAL_AGENT_PI", "pi")
 DIR = HOME + "/workspace" if os.path.isdir(HOME + "/workspace") else HOME
 MAX_AGE = 600           # seconds: older messages are not carried out
@@ -464,7 +487,9 @@ def cmd_notify(text):
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
             f.write(text)
         os.rename(path, path + ".txt")
-    if not any(n.endswith(".txt") for n in os.listdir(OUTBOX)):
+    # Signal unlinks devices that stay away for weeks: without a bridge look in twice a day
+    away = load().get("alerts") and time.time() - (os.path.getmtime(RECEIVED) if os.path.exists(RECEIVED) else 0) > 43200
+    if not away and not any(n.endswith(".txt") for n in os.listdir(OUTBOX)):
         return 0
     # a running bridge looks there every 15 s; without one (nobody logged in) this sends it
     held, _ = lock("notify")
@@ -475,6 +500,10 @@ def cmd_notify(text):
         bridge = Bridge(load())
         bridge.signal.call("listGroups")
         bridge.outbox()
+        if away:
+            time.sleep(20)      # what has piled up arrives and is dropped
+            with open(RECEIVED, "w", encoding="utf-8"):
+                pass
     except (Gone, RuntimeError, OSError) as e:
         return "signal-agent: not sent yet, kept for later (%s)" % e
     finally:
@@ -493,6 +522,8 @@ def cmd_run():
     state = load()
     if not state.get("group"):
         return "signal-agent: not set up (signal-agent setup)"
+    if state.get("alerts"):
+        return "signal-agent: this computer only sends messages (setup --alerts)"
     held, who = lock()
     for _ in range(60):
         if held or who != "notify":
@@ -531,7 +562,19 @@ def accounts():
         return []
 
 
-def cmd_setup():
+def link(name):
+    """Shows the QR code. Not every build of signal-cli draws it: qrencode does it then."""
+    if not shutil.which("qrencode"):
+        return subprocess.run([*SIGNAL_CMD, "link", "-n", name], check=False).returncode
+    with subprocess.Popen([*SIGNAL_CMD, "link", "-n", name], stdout=subprocess.PIPE, text=True, encoding="utf-8") as p:
+        for line in p.stdout:
+            if line.startswith("sgnl://"):
+                subprocess.run(["qrencode", "-t", "ansiutf8", "-m", "2", line.strip()], check=False)
+                print("Waiting for the phone ...", flush=True)
+    return p.returncode
+
+
+def cmd_setup(alerts=False):
     if not os.path.exists(SIGNAL):
         return "signal-cli is missing: ./install.sh modules signal"
     state = load()
@@ -541,7 +584,7 @@ def cmd_setup():
     if not accounts():
         print("On the phone: Signal > Settings > Linked devices > Link new device, then scan this code.\n"
               "When it asks: do NOT transfer the message history.\n", flush=True)
-        if subprocess.run([*SIGNAL_CMD, "link", "-n", "PC-Agent"], check=False).returncode:
+        if link("Alerts " + socket.gethostname() if alerts else "PC-Agent"):
             return "Linking failed (the code is only valid for a short time): run it again"
     acc = accounts()
     if len(acc) != 1:
@@ -555,17 +598,25 @@ def cmd_setup():
         if not state["aci"]:
             me = [c for c in s.call("listContacts", recipient=[state["account"]]) or [] if c.get("uuid")]
             state["aci"] = me[0]["uuid"] if me else None
-        r = s.call("updateGroup", timeout=120, name="PC " + socket.gethostname(), link="disabled",
-                   description="Controls the agent on the PC. Do not invite anybody!",
+        host = socket.gethostname()
+        name = ("Alerts " if alerts else "PC ") + host
+        r = s.call("updateGroup", timeout=120, name=name, link="disabled",
+                   description="Messages of the health watch." if alerts else "Controls the agent on the PC. Do not invite anybody!",
                    setPermissionAddMember="only-admins")
         state["group"] = r["groupId"]
+        if alerts:
+            state["alerts"] = True
         save(state)
         s.call("send", timeout=120, groupId=state["group"], notifySelf=True,
-               message="This chat controls the agent on %s.\n\n%s" % (socket.gethostname(), HELP))
+               message="Here %s reports problems, and when they are gone. It does not read what you write here." % host if alerts
+               else "This chat controls the agent on %s.\n\n%s" % (host, HELP))
     except (Gone, RuntimeError, KeyError, TypeError) as e:
         return "Making the chat failed: %s" % e
     finally:
         s.end()
+    if alerts:
+        print("Done: the messages arrive in the group \"%s\"." % name)
+        return 0
     subprocess.Popen([os.path.realpath(__file__), "run"], start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print("Done: write into the group \"PC %s\" on the phone." % socket.gethostname())
@@ -576,6 +627,9 @@ def cmd_status():
     if not load().get("group"):
         print("not set up (signal-agent setup)")
         return 1
+    if load().get("alerts"):
+        print("set up, only for messages (notify)")
+        return 0
     held, pid = lock()
     print("set up, " + ("not running (signal-agent run)" if held else "running (pid %s), log: %s" % (pid, LOG)))
     return 0
@@ -598,6 +652,8 @@ def main():
     cmds = {"setup": cmd_setup, "run": cmd_run, "status": cmd_status, "remove": cmd_remove}
     if len(sys.argv) in (2, 3) and sys.argv[1] == "notify":
         return cmd_notify("".join(sys.argv[2:]))
+    if sys.argv[1:] == ["setup", "--alerts"]:
+        return cmd_setup(alerts=True)
     if len(sys.argv) != 2 or sys.argv[1] not in cmds:
         print(__doc__.strip())
         return 0 if sys.argv[1:] in ([], ["-h"], ["--help"]) else 2
