@@ -34,7 +34,7 @@ touchpads) is detected, and every guess can be overridden there.
 | [Components](#components) | [Shell](#shell) | [Installation](#installation) |
 | [Settings](#settings) | [Polybar](#polybar) | [Security notes](#security-notes) |
 | [Idle and lock](#idle-and-lock) | [WiFi and VPN](#wifi-and-vpn) | [Troubleshooting](#troubleshooting) |
-| | [Monitors and scale](#monitors-and-scale) | [Wayland](#wayland) |
+| [Backup](#backup) | [Monitors and scale](#monitors-and-scale) | [Wayland](#wayland) |
 
 ## Design
 
@@ -371,6 +371,32 @@ If sound is playing when the screensaver starts, it shows the `music` visualizer
 speaker output with `parec`/`pw-record`) instead of rotating through all savers.
 Notifications are paused while the screen is locked.
 
+## Backup
+
+Optional (`./install.sh modules backup`, Void only). Cron starts it once a day as soon as the PC is on; it stays silent
+and shows a message only when something failed (then it tries again every hour).
+
+- **What:** the home without caches and downloads ([`excludes`](config/backup/excludes)), `/etc`, game saves, the list
+  of installed packages and, over SSH, a Gitea server.
+- **Where:** a [restic](https://restic.net) repository on `/mnt/backup-1`, then a copy on `/mnt/backup-2`. Both must be
+  mounted disks, otherwise nothing is written. Each forgets old snapshots by itself (7 daily, 4 weekly, 12 monthly), and
+  once a week a part of the data is read back.
+- **Settings:** `~/.config/backup.conf` (template: [`backup.conf`](config/backup/backup.conf)), then run the module again.
+- **Password:** made at the first run. **Keep the output of `sudo backup key` outside the PC**, without it nobody can
+  read the backups.
+- **Gitea server:** install [`gitea-export`](config/backup/gitea-export) there as `/usr/local/sbin/gitea-export` and
+  allow only this command: `permit nopass USER as root cmd /usr/local/sbin/gitea-export args` in `/etc/doas.d`.
+
+```sh
+sudo backup status                 # last run, snapshots
+sudo backup run                    # back up now
+sudo backup restic restore latest --tag pc --target /tmp/restore --include /home/me/images
+sudo backup restic dump --tag gitea latest gitea.tar > gitea.tar
+```
+
+After losing the PC: install restic, connect one of the disks and run `restic -r /mnt/backup-1/restic restore latest
+--tag pc --target /somewhere` with the password.
+
 ## Dependencies
 
 The installer installs all of it (see [Installation](#installation)), in modules. The table lists Void Linux's
@@ -410,6 +436,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Dual boot** (experimental; on when another system is found) | with GRUB: `os-prober ntfs-3g`; for a second Linux also `gnupg`, for Windows `dosfstools wimlib` | sets `GRUB_DISABLE_OS_PROBER=false`, makes the boot menu again and checks that Windows or another Linux is in it; notes on Fast Startup, the clock and the boot order, see [Dual boot](#dual-boot) |
 | **Hardware fixes** (on when this machine needs one) | none | kernel parameters for special hardware, chosen in a screen of their own, see [Hardware fixes](#hardware-fixes) |
 | **Custom kernel** (experimental; off by default; Void only) | `base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut` | builds and installs a kernel for this machine, see [Custom kernel](#custom-kernel) |
+| **Backup** (optional, Void only) | `restic smartmontools sqlite cronie` | `config/backup/backup` as `/usr/local/sbin/backup` and `/etc/cron.d/backup`, see [Backup](#backup) |
 | **Login screen** (Void, X11) | `lightdm lightdm-gtk-greeter liblightdm-gobject` | `dotfiles-greeter`: the login in the look of the lock screen (Enter logs in, F11 restarts, F12 shuts down), copied to `/usr/local/lib/dotfiles-greeter` with font and colors: run the module again after changing them. Look at it: `dotfiles-greeter --demo`. The text login stays on Ctrl+Alt+F1; undo: `sudo rm /var/service/lightdm` |
 | **Start the desktop on login** | | `start-session` after logging in on tty1: `startx` or `start-sway`, as `session` says |
 

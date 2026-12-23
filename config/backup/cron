@@ -1,0 +1,7 @@
+# Installed by the dotfiles (./install.sh modules backup): once a day, as soon as the PC is on.
+# After a failure it tries again every hour.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+@reboot root /usr/local/sbin/backup sleep
+*/10 * * * * root /usr/local/sbin/backup run --if-due

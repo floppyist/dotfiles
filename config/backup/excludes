@@ -1,0 +1,30 @@
+# What the backup leaves out: caches and everything that can be downloaded or built again.
+# restic patterns; $BACKUP_HOME is the home directory.
+$BACKUP_HOME/.cache
+$BACKUP_HOME/.local/opt
+$BACKUP_HOME/.local/share/Trash
+$BACKUP_HOME/.local/share/models
+$BACKUP_HOME/.local/share/gradle
+$BACKUP_HOME/.local/share/nvim
+$BACKUP_HOME/.local/share/open-webui/cache
+$BACKUP_HOME/.local/share/wine/drive_c/windows
+$BACKUP_HOME/.local/share/Steam/*
+!$BACKUP_HOME/.local/share/Steam/userdata
+!$BACKUP_HOME/.local/share/Steam/config
+$BACKUP_HOME/.local/share/Steam/config/htmlcache
+$BACKUP_HOME/.config/discord/app-*
+$BACKUP_HOME/.config/discord/phoenix-*
+$BACKUP_HOME/workspace/void-packages/hostdir
+$BACKUP_HOME/workspace/void-packages/masterdir*
+$BACKUP_HOME/workspace/fallout4-mods/toolchain
+Cache
+Code Cache
+GPUCache
+DawnCache
+DawnGraphiteCache
+DawnWebGPUCache
+node_modules
+__pycache__
+.gradle
+AppData/Local/Temp
+/etc/backup/key

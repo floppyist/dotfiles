@@ -200,7 +200,7 @@ links_run() {
     # resource limits, kernel modules to load, sysctl settings, the zram setup, the firewall.
     while IFS= read -r -d '' rel; do
         [[ -f "$DOTFILES/$rel" ]] || continue   # deleted, but not committed yet
-        case $rel in config/udev/* | config/limits/* | config/modules-load/* | config/sysctl/* | config/zram/* | config/nftables/* | config/login/*) continue ;; esac
+        case $rel in config/udev/* | config/limits/* | config/modules-load/* | config/sysctl/* | config/zram/* | config/nftables/* | config/login/* | config/backup/*) continue ;; esac
         link "$DOTFILES/$rel" "$CONFIG/${rel#config/}" || return 1
     done < <(config_files | sort -z)
 

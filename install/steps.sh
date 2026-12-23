@@ -4,7 +4,7 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel login autostart network)
+STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel backup login autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
@@ -13,7 +13,7 @@ declare -A STEP_TITLE=(
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
     [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
-    [theme]="Theme"           [nvim]="Neovim plugins"      [login]="Login screen"  [autostart]="Start on login"
+    [theme]="Theme"           [nvim]="Neovim plugins"      [backup]="Backup"  [login]="Login screen"  [autostart]="Start on login"
     [network]="NetworkManager" [kernel]="Custom kernel"
     [dualboot]="Dual boot"    [othersys]="Second system"  [fixes]="Hardware fixes"
 )
@@ -24,9 +24,9 @@ unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
     [update]=12 [packages]=40 [upstream]=6 [font]=4 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
-    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [login]=1 [autostart]=1 [network]=3
+    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [backup]=1 [login]=1 [autostart]=1 [network]=3
 )
-declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
+declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [backup]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
 plan_step() {
     PLAN=()
@@ -1045,6 +1045,58 @@ nvim_headless() {
         sed -u -e 's/\x1b\[[0-9;]*m//g' -e '/Receiving objects\|Resolving deltas\|Counting objects\|Compressing objects\|Enumerating objects/d' |
         grep -v '^[[:space:]]*$'
     return "${PIPESTATUS[0]}"
+}
+
+# ── Backup (backup) ───────────────────────────────────────────────────────────────
+
+BACKUP_CONF=${XDG_CONFIG_HOME:-$HOME/.config}/backup.conf
+
+# The settings as they are installed: your own file when there is one
+backup_conf() {
+    local src=$DOTFILES/config/backup/backup.conf
+    [[ -r $BACKUP_CONF ]] && src=$BACKUP_CONF
+    sed "s/@USER@/$(id -un)/" "$src"
+}
+
+# "MODE SOURCE TARGET" of every file
+backup_files() {
+    printf '%s\n' \
+        "755 $DOTFILES/config/backup/backup $SYSROOT/usr/local/sbin/backup" \
+        "644 $DOTFILES/config/backup/excludes $SYSROOT/etc/backup/excludes" \
+        "644 $DOTFILES/config/backup/cron $SYSROOT/etc/cron.d/backup"
+}
+
+backup_current() {
+    local mode src dst
+    while read -r mode src dst; do same_file "$src" "$dst" || return 1; done < <(backup_files)
+    [[ $(backup_conf) == "$(cat "$SYSROOT/etc/backup/backup.conf" 2>/dev/null)" ]]
+}
+
+plan_backup() {
+    PLAN=()
+    backup_current || PLAN+=("/usr/local/sbin/backup, its settings in /etc/backup and the daily job /etc/cron.d/backup")
+    svc_enabled cronie || PLAN+=("enable the service cronie")
+    (( ${#PLAN[@]} ))
+}
+
+run_backup() {
+    local mode src dst
+    [[ $DISTRO == void ]] || { warn "Backup: only set up on Void"; return 0; }
+    if ! backup_current; then
+        # settings first, the job last: cron must not find half of it
+        as_root mkdir -p "$SYSROOT/etc/backup" || return 1
+        backup_conf | as_root tee "$SYSROOT/etc/backup/backup.conf" >/dev/null || return 1
+        while read -r mode src dst; do
+            as_root install -D -m"$mode" "$src" "$dst" </dev/null || return 1
+        done < <(backup_files)
+        say "installed the daily backup"
+    fi
+    if ! svc_enabled cronie; then
+        svc_exists cronie || { warn "Service cronie is not installed"; return 1; }
+        svc_enable cronie || return 1
+        say "enabled cronie"
+    fi
+    return 0
 }
 
 # ── Login screen (login) ──────────────────────────────────────────────────────────

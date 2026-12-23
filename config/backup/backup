@@ -1,0 +1,210 @@
+#!/bin/bash
+# Daily encrypted backup with restic, run as root by cron (/etc/cron.d/backup, installer module "backup").
+#
+#   backup run [--if-due]   back up now (--if-due: only when the last good backup is older than 20 hours)
+#   backup status           when it last ran, what is stored
+#   backup key              show the password of the backups: keep a copy outside this PC
+#   backup restic ARGS...   restic on the first repository, e.g. snapshots, restore, mount
+#   backup restic2 ARGS...  the same on the second one
+#   backup sleep            let the backup disks spin down after 10 idle minutes (at boot)
+#
+# Order: this PC and the Gitea server into the first repository, then the new snapshots are copied to the
+# others. Every repository forgets old snapshots by itself, so losing something in one does not lose it in
+# the copy. Nothing is written when a backup disk is not mounted.
+set -uo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+CONF_DIR=${BACKUP_CONF_DIR:-/etc/backup}
+STATE=${BACKUP_STATE_DIR:-/var/lib/backup}
+LOG=${BACKUP_LOG:-/var/log/backup.log}
+KEY=$CONF_DIR/key
+
+BACKUP_USER='' REPOS=() PATHS=() DATABASES=() GITEA_SSH=''
+KEEP=(--keep-daily 7 --keep-weekly 4 --keep-monthly 12)
+
+die() { echo "backup: $*" >&2; exit 1; }
+log() { printf '%(%F %T)T %s\n' -1 "$*"; }
+
+[[ -r $CONF_DIR/backup.conf ]] || die "cannot read $CONF_DIR/backup.conf (run it with sudo; set up by: install.sh modules backup)"
+# shellcheck source=/dev/null
+. "$CONF_DIR/backup.conf"
+[[ -n $BACKUP_USER && ${#REPOS[@]} -gt 0 ]] || die "BACKUP_USER and REPOS must be set in $CONF_DIR/backup.conf"
+USER_HOME=$(getent passwd "$BACKUP_USER" | cut -d: -f6)
+[[ -d $USER_HOME ]] || die "no home directory for $BACKUP_USER"
+
+export BACKUP_HOME=$USER_HOME          # used in the exclude file
+export RESTIC_PASSWORD_FILE=$KEY RESTIC_FROM_PASSWORD_FILE=$KEY
+export RESTIC_CACHE_DIR=${BACKUP_CACHE_DIR:-/var/cache/restic} RESTIC_PROGRESS_FPS=0.01 GOMAXPROCS=4
+
+as_user() {
+    if (( EUID )); then "$@"; else runuser -u "$BACKUP_USER" -- env HOME="$USER_HOME" "$@"; fi
+}
+
+# A desktop message, when a session is running (its D-Bus address is the one dunst uses)
+notify() {
+    local pid bus
+    pid=$(pgrep -o -x -u "$BACKUP_USER" dunst) || return 0
+    bus=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+    as_user env DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS="$bus" notify-send -u critical -a Backup "Backup" "$1" || true
+}
+
+stamp() { date +%s > "$STATE/$1"; }
+age() { echo $(( $(date +%s) - $(cat "$STATE/$1" 2>/dev/null || echo 0) )); }
+
+mounted() { mountpoint -q "$(dirname "$1")"; }
+exists() { [[ -f $1/config ]]; }
+
+# The disk below a repository, only when it is a spinning one
+spinning_disk() {
+    local part disk
+    part=$(findmnt -no SOURCE "$(dirname "$1")") || return 1
+    disk=$(lsblk -no PKNAME "$part" | head -n1)
+    [[ -n $disk && $(cat "/sys/block/$disk/queue/rotational") == 1 ]] && echo "/dev/$disk"
+}
+
+spin_down() {       # now, or an idle timer in units of 5 seconds
+    local repo disk
+    command -v smartctl >/dev/null || return 0
+    for repo in "${REPOS[@]}"; do
+        disk=$(spinning_disk "$repo") || continue
+        sync -f "$(dirname "$repo")"
+        smartctl -q silent -s "standby,$1" "$disk"
+    done
+    return 0
+}
+
+make_key() {
+    [[ -s $KEY ]] && return 0
+    local repo
+    for repo in "${REPOS[@]}"; do
+        mounted "$repo" || die "$(dirname "$repo") is not mounted: no key is made before all disks are there"
+        exists "$repo" && die "$repo exists already: put its password into $KEY"
+    done
+    head -c 256 /dev/urandom | tr -dc 'a-km-zA-HJ-NP-Z2-9' | head -c 32 > "$KEY.new" && mv "$KEY.new" "$KEY"
+}
+
+# 3 = the snapshot is stored, single files could not be read (they changed or vanished meanwhile)
+stored() {
+    "$@"
+    local rc=$?
+    (( rc == 3 )) && { log "some files could not be read, everything else is stored"; return 0; }
+    return "$rc"
+}
+
+backup_pc() {
+    local db out list=() p
+    rm -rf "$STATE/staging"; mkdir -p "$STATE/staging"
+    command -v xbps-query >/dev/null && xbps-query -m > "$STATE/staging/packages.txt"
+    # a database that is in use can be torn when it is copied as a file
+    for db in "${DATABASES[@]}"; do
+        [[ -f $db ]] || continue
+        out=${db#/}
+        sqlite3 -cmd '.timeout 20000' "$db" ".backup '$STATE/staging/${out//\//_}'" || { log "cannot copy the database $db"; return 1; }
+    done
+    for p in "$USER_HOME" "$STATE/staging" "${PATHS[@]}"; do [[ -e $p ]] && list+=("$p"); done
+    stored restic -r "${REPOS[0]}" backup --quiet --tag pc --exclude-caches \
+        --exclude-file "$CONF_DIR/excludes" "${list[@]}"
+}
+
+backup_gitea() {
+    restic -r "${REPOS[0]}" backup --quiet --tag gitea --stdin-filename gitea.tar --stdin-from-command -- \
+        "$SELF" gitea-stream
+}
+
+run() {
+    local repo first=${REPOS[0]} failed=()
+    exec 9> "$STATE/lock"
+    flock -n 9 || { echo "a backup is already running"; return 0; }
+    stamp last-attempt
+    log "backup started"
+
+    if ! mounted "$first"; then
+        failed+=("$(dirname "$first") is not mounted")
+    else
+        make_key || return 1
+        exists "$first" || restic -r "$first" init --quiet || failed+=("cannot create $first")
+        if (( ! ${#failed[@]} )); then
+            restic -r "$first" unlock --quiet     # only locks of runs that no longer exist
+            log "this PC"
+            backup_pc || failed+=("this PC")
+            if [[ -n $GITEA_SSH ]]; then
+                log "Gitea on $GITEA_SSH"
+                backup_gitea || failed+=("Gitea on $GITEA_SSH")
+            fi
+        fi
+        for repo in "${REPOS[@]:1}"; do
+            (( ${#failed[@]} )) && ! exists "$first" && break
+            log "copy to $repo"
+            mounted "$repo" || { failed+=("$(dirname "$repo") is not mounted"); continue; }
+            exists "$repo" || restic -r "$repo" init --quiet --from-repo "$first" --copy-chunker-params ||
+                { failed+=("cannot create $repo"); continue; }
+            restic -r "$repo" unlock --quiet
+            restic -r "$repo" copy --quiet --from-repo "$first" || failed+=("copy to $repo")
+        done
+    fi
+
+    # once a week: drop old snapshots, then read back a part of the data to notice a dying disk
+    if (( ! ${#failed[@]} && $(age last-check) > 7 * 86400 )); then
+        for repo in "${REPOS[@]}"; do
+            log "clean up and check $repo"
+            restic -r "$repo" forget --quiet --group-by host,tags "${KEEP[@]}" --prune || failed+=("clean up $repo")
+            restic -r "$repo" check --quiet --read-data-subset=5% || failed+=("check of $repo found errors")
+        done
+        (( ${#failed[@]} )) || stamp last-check
+    fi
+
+    rm -rf "$STATE/staging"
+    (( EUID )) || spin_down now
+    if (( ${#failed[@]} )); then
+        local text
+        text=$(printf '%s, ' "${failed[@]}"); text=${text%, }
+        log "FAILED: $text"
+        if (( $(age notified) > 20 * 3600 )); then
+            notify "Failed: $text. Details: sudo less $LOG"
+            stamp notified
+        fi
+        return 1
+    fi
+    stamp last-success
+    rm -f "$STATE/notified"
+    log "backup finished"
+}
+
+due() {
+    local up
+    read -r up _ < /proc/uptime
+    (( ${up%.*} > 300 && $(age last-success) > 20 * 3600 && $(age last-attempt) > 3600 ))
+}
+
+status() {
+    local repo t
+    t=$(cat "$STATE/last-success" 2>/dev/null) && printf 'last good backup: %(%F %H:%M)T\n' "$t" || echo "no good backup yet"
+    t=$(cat "$STATE/last-check" 2>/dev/null) && printf 'last check:       %(%F %H:%M)T\n' "$t"
+    for repo in "${REPOS[@]}"; do
+        printf '\n%s\n' "$repo"
+        if ! mounted "$repo"; then echo "  not mounted"; continue; fi
+        exists "$repo" || { echo "  empty"; continue; }
+        restic -r "$repo" snapshots --no-lock --compact --latest 3 --group-by tags
+        du -sh "$repo" | awk '{print "  size on disk: " $1}'
+    done
+}
+
+SELF=$(readlink -f "$0")
+mkdir -p "$STATE" || die "run it with sudo"
+case ${1-} in
+    run)
+        [[ ${2-} == --if-due ]] && { due || exit 0; }
+        # cron: only the log; by hand also on the terminal
+        [[ -f $LOG ]] && { tail -n 2000 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG"; }
+        renice -n 19 $$ >/dev/null; ionice -c 3 -p $$
+        if [[ -t 1 ]]; then run 2>&1 | tee -a "$LOG"; exit "${PIPESTATUS[0]}"; else run >> "$LOG" 2>&1; fi ;;
+    status) status ;;
+    key)    make_key; cat "$KEY"; echo ;;
+    restic) shift; exec restic -r "${REPOS[0]}" "$@" ;;
+    restic2) shift; [[ -n ${REPOS[1]-} ]] || die "there is only one repository"; exec restic -r "${REPOS[1]}" "$@" ;;
+    sleep)  spin_down 120 ;;
+    gitea-stream)   # what restic stores: the server may run exactly this one command as root without a password
+        as_user ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 "$GITEA_SSH" doas -n /usr/local/sbin/gitea-export ;;
+    *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$SELF"; exit 1 ;;
+esac

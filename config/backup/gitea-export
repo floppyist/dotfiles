@@ -1,0 +1,22 @@
+#!/bin/sh
+# On the Gitea server as /usr/local/sbin/gitea-export: writes Gitea (repositories, database, settings) and /etc
+# as a tar archive to stdout. Takes no arguments; doas lets the backup run exactly this without a password.
+set -eu
+umask 077
+ini=/etc/gitea/app.ini
+value() { sed -n "/^\[$1\]/,/^\[/s/^$2[[:space:]]*=[[:space:]]*//p" "$ini" | head -n 1; }
+db=$(value database PATH); db=${db:-/var/lib/gitea/db/gitea.db}
+repos=$(value repository ROOT)
+[ -f "$db" ] || { echo "gitea-export: no database at $db" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
+sqlite3 -cmd '.timeout 20000' "$db" ".backup '$tmp/gitea.db'" >&2
+set -- etc var/lib/gitea
+case $repos in '' | /var/lib/gitea/*) ;; /*) set -- "$@" "${repos#/}" ;; esac
+rc=0
+tar -cf - --exclude="${db#/}*" --exclude=var/lib/gitea/data/indexers --exclude=var/lib/gitea/data/queues \
+	--exclude=var/lib/gitea/data/tmp --exclude=var/lib/gitea/data/sessions \
+	-C "$tmp" gitea.db -C / "$@" || rc=$?
+# 1 = a file changed while it was read
+[ "$rc" -le 1 ]

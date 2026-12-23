@@ -2,7 +2,7 @@
 # install/modules.sh  ·  what the installer can set up, in parts ("modules"), and the plan for
 # a selection of them. Every module has packages and steps (install/steps.sh).
 
-MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel login autostart)
+MODULES=(core system graphics audio network bluetooth laptop monitor games zram neovim firefox mail music tools discord signal streaming firewall containers dualboot fixes kernel backup login autostart)
 
 declare -A M_TITLE M_DESC M_PKGS M_STEPS M_REQ M_OFF M_MISSING M_WORK SEL
 
@@ -191,6 +191,13 @@ Nothing that is installed gets replaced. It becomes the default entry of the boo
 Takes 10 to 40 minutes and needs about 8 GB; not part of the complete installation. Plug in the devices you use first: a module that is not loaded is left out. Void Linux only."
 M_PKGS[kernel]="base-devel flex bison bc openssl-devel elfutils-devel zlib-devel pahole perl cpio kmod gnupg xz curl python3 dracut"
 M_STEPS[kernel]="kernel"
+
+M_TITLE[backup]="Backup"
+M_DESC[backup]="A daily encrypted backup of the home, the system settings, game saves and a Gitea server with \
+restic, run by cron as soon as the PC is on, to /mnt/backup-1 with a copy on /mnt/backup-2 (both must be mounted \
+disks; your own settings: ~/.config/backup.conf). Afterwards keep the output of 'sudo backup key' outside this PC."
+M_PKGS[backup]="restic smartmontools sqlite cronie"
+M_STEPS[backup]="backup"
 
 M_TITLE[login]="Login screen"
 M_DESC[login]="LightDM with a login screen that looks like the lock screen, instead of the text login on tty1 \
@@ -401,6 +408,8 @@ mods_default() {
     SEL[kernel]=0; M_OFF[kernel]="optional"
     # remote control: likewise
     SEL[signal]=0; M_OFF[signal]="optional"
+    # needs disks of its own
+    SEL[backup]=0; M_OFF[backup]="optional"
     DUAL_TARGET="" DUAL_DISK="" WIN_ISO=""
     (( ${#OTHER_OS[@]} )) || { SEL[dualboot]=0; M_OFF[dualboot]="no other system found"; }
     local f
