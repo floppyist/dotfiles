@@ -20,7 +20,7 @@ STATE=${BACKUP_STATE_DIR:-/var/lib/backup}
 LOG=${BACKUP_LOG:-/var/log/backup.log}
 KEY=$CONF_DIR/key
 
-BACKUP_USER='' REPOS=() PATHS=() DATABASES=() GITEA_SSH=''
+BACKUP_USER='' REPOS=() PATHS=() DATABASES=() GITEA_SSH='' REMOTE_DIRS=()
 KEEP=(--keep-daily 7 --keep-weekly 4 --keep-monthly 12)
 
 die() { echo "backup: $*" >&2; exit 1; }
@@ -112,8 +112,27 @@ backup_gitea() {
         "$SELF" gitea-stream
 }
 
+remote() { as_user ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 "$@"; }
+
+# A folder on another computer (HOST:/PATH), stored as a tar archive. Only when a name, size or date in it
+# changed since the last time: it is read completely for that.
+backup_remote() {
+    local host=${1%%:*} dir=${1#*:} tag list seen
+    tag=$host-$(basename "$dir")
+    seen=$STATE/seen-$tag
+    list=$(remote "$host" "cd $(printf %q "$dir") && find . -type f -printf '%p %s %T@\\n' | sort | sha256sum") || return 1
+    if [[ -f $seen && $(cat "$seen") == "$list" ]] &&
+        [[ $(restic -r "${REPOS[0]}" snapshots --json --tag "$tag") == *'"id"'* ]]; then
+        log "  unchanged"
+        return 0
+    fi
+    restic -r "${REPOS[0]}" backup --quiet --tag "$tag" --stdin-filename "$tag.tar" --stdin-from-command -- \
+        "$SELF" remote-stream "$host" "$dir" || return 1
+    printf '%s\n' "$list" > "$seen"
+}
+
 run() {
-    local repo first=${REPOS[0]} failed=()
+    local repo dir first=${REPOS[0]} failed=()
     exec 9> "$STATE/lock"
     flock -n 9 || { echo "a backup is already running"; return 0; }
     stamp last-attempt
@@ -132,6 +151,10 @@ run() {
                 log "Gitea on $GITEA_SSH"
                 backup_gitea || failed+=("Gitea on $GITEA_SSH")
             fi
+            for dir in "${REMOTE_DIRS[@]}"; do
+                log "$dir"
+                backup_remote "$dir" || failed+=("$dir")
+            done
         fi
         for repo in "${REPOS[@]:1}"; do
             (( ${#failed[@]} )) && ! exists "$first" && break
@@ -205,6 +228,8 @@ case ${1-} in
     restic2) shift; [[ -n ${REPOS[1]-} ]] || die "there is only one repository"; exec restic -r "${REPOS[1]}" "$@" ;;
     sleep)  spin_down 120 ;;
     gitea-stream)   # what restic stores: the server may run exactly this one command as root without a password
-        as_user ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 "$GITEA_SSH" doas -n /usr/local/sbin/gitea-export ;;
+        remote "$GITEA_SSH" doas -n /usr/local/sbin/gitea-export ;;
+    remote-stream)  # tar's 1 = a file changed while it was read
+        remote "$2" "tar -cf - -C $(printf %q "$3") . || [ \$? -eq 1 ]" ;;
     *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$SELF"; exit 1 ;;
 esac

@@ -377,7 +377,7 @@ Optional (`./install.sh modules backup`, Void only). Cron starts it once a day a
 and shows a message only when something failed (then it tries again every hour).
 
 - **What:** the home without caches and downloads ([`excludes`](config/backup/excludes)), `/etc`, game saves, the list
-  of installed packages and, over SSH, a Gitea server.
+  of installed packages and, over SSH, a Gitea server and folders on other computers.
 - **Where:** a [restic](https://restic.net) repository on `/mnt/backup-1`, then a copy on `/mnt/backup-2`. Both must be
   mounted disks, otherwise nothing is written. Each forgets old snapshots by itself (7 daily, 4 weekly, 12 monthly), and
   once a week a part of the data is read back.
