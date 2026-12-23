@@ -108,6 +108,7 @@ SCHEMA = {
     "screenshot_dir": ("path", "auto"),
     "display_key": ("choice", "display", ["display", "bluetooth", "none"]),
     "compositor": ("choice", "auto", ["auto", "glx", "egl", "xrender", "off"]),
+    "wobbly_windows": ("choice", "off", ["off", "1", "2", "3", "4", "5"]),
     "vrr": ("choice", "auto", ["auto", "on", "game"]),
     "bar_hide": ("modules", ""),
     "temperature_sensor": ("device", "auto"),
@@ -926,7 +927,9 @@ def reload(changed, old, v, layout=False):
     if x11 and old and any(old.get(k) != v[k] for k in input_keys):
         if run([os.path.join(REPO, "scripts", "input-setup")]):
             done.append("mouse and touchpad")
-    if x11 and old.get("compositor") not in (None, v["compositor"]):
+    # a key that is new in this version is missing in `old`: it was off
+    if x11 and old and (old.get("compositor") not in (None, v["compositor"])
+                        or old.get("wobbly_windows", "off") != v["wobbly_windows"]):
         if run([os.path.join(REPO, "scripts", "compositor"), "--restart"]):
             done.append("compositor")
     if x11 and ("cursors" in changed or xrdb_value("Xcursor.size") != v["cursor_size_px"]):

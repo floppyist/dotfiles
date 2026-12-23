@@ -10,6 +10,7 @@
 set -u
 
 DF_COMPOSITOR=auto
+DF_WOBBLY_WINDOWS=off
 # shellcheck source=/dev/null
 . "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/theme.sh" 2>/dev/null
 
@@ -59,6 +60,16 @@ export __GL_GSYNC_ALLOWED=0 __GL_VRR_ALLOWED=0
 # has no config key for it.)
 opts=()
 [[ -d /proc/driver/nvidia ]] && opts+=(--no-frame-pacing)
+
+# Wobbly windows (dotfiles.conf `wobbly_windows` 1-5): only a picom with the patch knows the option,
+# any other one would not start with it
+if [[ $DF_WOBBLY_WINDOWS == [1-5] ]]; then
+    if [[ $(picom --help 2>&1) == *--wobbly-windows-level* ]]; then
+        opts+=(--wobbly-windows --wobbly-windows-level $((DF_WOBBLY_WINDOWS - 1)))
+    else
+        echo "compositor: this picom has no wobbly windows (void-custom: ./build picom)" >&2
+    fi
+fi
 
 # -b: picom forks once the backend is up, so a backend that cannot start is the exit status
 case $DF_COMPOSITOR in
