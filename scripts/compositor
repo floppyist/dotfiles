@@ -65,7 +65,8 @@ opts=()
 # any other one would not start with it
 if [[ $DF_WOBBLY_WINDOWS == [1-5] ]]; then
     if [[ $(picom --help 2>&1) == *--wobbly-windows-level* ]]; then
-        opts+=(--wobbly-windows --wobbly-windows-level $((DF_WOBBLY_WINDOWS - 1)))
+        # not while resizing: the edge would lag behind the pointer and tiled neighbours drift apart
+        opts+=(--wobbly-windows --wobbly-windows-level $((DF_WOBBLY_WINDOWS - 1)) --no-wobbly-windows-resize)
     else
         echo "compositor: this picom has no wobbly windows (void-custom: ./build picom)" >&2
     fi
