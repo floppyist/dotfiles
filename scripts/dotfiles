@@ -608,6 +608,10 @@ def resolve(c):
     # xset s <saver> <cycle>: xss-lock starts the saver after <saver> s and locks after <cycle> more
     lock, saver = int(c["lock_after"]), int(c["screensaver_after"])
     v["lock_cycle"] = str(max(lock - saver, 1)) if lock else "0"
+    # Once the monitor is off, the X server sends no more screensaver events, so the lock would never come
+    # (also with equal times: the monitor goes first). The monitor therefore waits until the screen is locked.
+    off = int(c["display_off_after"])
+    v["x11_display_off"] = str(max(off, max(lock, saver + 1) + 5)) if off and lock else str(off)
     # no wallpaper (or the file is missing): the background color
     wp = os.path.expanduser(c["wallpaper"]) if c["wallpaper"] else ""
     v["wallpaper"] = wp
@@ -899,10 +903,10 @@ def reload(changed, old, v, layout=False):
         done.append("i3 (restart)")
     elif "i3.conf" in changed and running("i3") and run(["i3-msg", "reload"]):
         done.append("i3")
-    if x11 and any(old.get(k) != v[k] for k in ("screensaver_after", "lock_after", "display_off_after")):
+    if x11 and any(old.get(k) != v[k] for k in ("screensaver_after", "lock_after", "x11_display_off")):
         run(["xset", "s", "noblank"])
         run(["xset", "s", v["screensaver_after"], v["lock_cycle"]])
-        run(["xset", "dpms", "0", "0", v["display_off_after"]])
+        run(["xset", "dpms", "0", "0", v["x11_display_off"]])
         done.append("idle times")
     if x11 and v["keyboard_layout"] != "auto" and old.get("keyboard_layout") not in (None, v["keyboard_layout"]):
         layouts, variants = [], []
