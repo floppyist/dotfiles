@@ -448,7 +448,7 @@ a pinned version and SHA-256 ([`install/upstream.sh`](install/upstream.sh)):
 | **Firefox** | `firefox noto-fonts-emoji` | puts the look into your profile |
 | **Mail** | `neomutt` | sources the theme in your muttrc |
 | **Music** | `mpv mpv-mpris playerctl ffmpeg chafa python3-Pillow` | Void: links the MPRIS plugin into `~/.config/mpv/scripts` (Void installs it where mpv does not look; without it the music capsule does not see mpv) |
-| **Tools** | `htop xdg-utils` | |
+| **Tools** | `htop xdg-utils`, `gitleaks` 8.30.1 into `~/.local/opt` | `git push` checks the new commits for passwords, keys and tokens in every repository (`git-check-secrets`, git 2.54 or newer), see [Security notes](#security-notes) |
 | **Discord** (x86_64 with glibc) | Discord's own launcher 1.0.176 into `~/.local/opt`, with `libXScrnSaver nss` | it downloads the program on the first start and updates itself |
 | **Agent through Signal** (optional, x86_64 with glibc) | `signal-cli` 0.14.11 into `~/.local/opt` | nothing runs before `signal-agent setup` links your account; see [Security notes](#security-notes) |
 | **Streaming** | `obs`; on Void (x86_64, glibc) also Sunshine 2026.914.233613, the project's AppImage unpacked into `~/.local/opt` | Sunshine: udev rule and the module `uhid` for virtual input devices. It runs when you start it (Rofi: Sunshine); settings and pairing with Moonlight: `https://localhost:47990` |
@@ -690,6 +690,7 @@ repository.
 - Firefox hides the tab icons and the site identity box, which also show that a page uses the camera, microphone or screen: such a tab gets a red title instead (and a red line in the background). Pages without a secure connection show their address in red.
 - The installer runs as your user and asks for sudo once; it drops the permission again when it ends (`sudo -k`). The font download and the programs from upstream (fzf, Neovim, tree-sitter, i3lock-color, xss-lock, xbanish) are checked against fixed SHA-256 sums, the kernel source and the ISOs of a second system against the pinned keys of their signers. A step that is running when you press <kbd>Ctrl</kbd> <kbd>c</kbd> or close the terminal finishes first, so a package transaction is never cut off halfway.
 - `dotfiles.conf` values end up in configs that can run commands (i3, Polybar, tmux, shell), so `dotfiles apply` only accepts strict patterns (colors `#rrggbb`, numbers in a range, fonts and paths without quotes or shell characters).
+- `git push` stops when the new commits contain a password, key or token (`git-check-secrets`: gitleaks with its rules and `config/git/secrets.toml`, which also finds secrets that read like words). A false alarm: `gitleaks:allow` in a comment on that line, or `git push --no-verify`. It reads text only: secrets in pictures or archives stay unseen. `git-check-secrets DIR` checks the whole history of a repository.
 - A command typed with a leading space is not saved in the bash history.
 
 **The agent through Signal** (`scripts/signal-agent`, optional): the coding agent `pi` on the PC, used from the phone in a

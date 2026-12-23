@@ -4,7 +4,7 @@
 #                          returns 1 if there is nothing to do; MODULE limits it to one module
 #   run_<step>            does it; runs in the background, output in the log (lib.sh protocol)
 
-STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris theme nvim dualboot othersys fixes kernel backup health login autostart network)
+STEP_ORDER=(update packages upstream font btconf services swcursor kms nvclock pointer backlight ddc gamelimits gamemode zram sunshine firewall docker alsa shell links firefox mail mpris githook theme nvim dualboot othersys fixes kernel backup health login autostart network)
 
 declare -A STEP_TITLE=(
     [update]="System update"  [packages]="Packages"        [font]="Font"   [upstream]="From upstream"
@@ -12,7 +12,7 @@ declare -A STEP_TITLE=(
     [kms]="NVIDIA for Wayland"  [nvclock]="GPU minimum clock"  [docker]="Docker"  [firewall]="Firewall"  [sunshine]="Sunshine"
     [backlight]="Backlight"    [ddc]="Monitor brightness"  [gamelimits]="Game limits"  [gamemode]="GameMode"  [zram]="Compressed swap"
     [alsa]="ALSA to PipeWire" [shell]="Login shell"        [links]="Links"
-    [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"
+    [firefox]="Firefox"       [mail]="neomutt"             [mpris]="mpv MPRIS"  [githook]="git push check"
     [theme]="Theme"           [nvim]="Neovim plugins"      [backup]="Backup"  [health]="Health watch"  [login]="Login screen"  [autostart]="Start on login"
     [network]="NetworkManager" [kernel]="Custom kernel"
     [dualboot]="Dual boot"    [othersys]="Second system"  [fixes]="Hardware fixes"
@@ -24,7 +24,7 @@ unset _t
 # share of the whole installation, for the progress bar
 declare -A STEP_WEIGHT=(
     [update]=12 [packages]=40 [upstream]=6 [font]=4 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=2 [alsa]=1
-    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [backup]=1 [health]=1 [login]=1 [autostart]=1 [network]=3
+    [shell]=1 [links]=3 [firefox]=3 [mail]=1 [mpris]=1 [githook]=1 [theme]=5 [nvim]=14 [dualboot]=2 [othersys]=20 [fixes]=1 [kernel]=30 [backup]=1 [health]=1 [login]=1 [autostart]=1 [network]=3
 )
 declare -A STEP_ROOT=( [update]=1 [packages]=1 [upstream]=1 [btconf]=1 [services]=1 [swcursor]=1 [kms]=1 [nvclock]=1 [pointer]=1 [backlight]=1 [ddc]=1 [gamelimits]=1 [gamemode]=1 [zram]=1 [sunshine]=1 [firewall]=1 [docker]=1 [alsa]=1 [shell]=1 [network]=1 [backup]=1 [health]=1 [login]=1 [kernel]=1 [dualboot]=1 [othersys]=1 [fixes]=1 )
 
@@ -935,6 +935,31 @@ run_mpris() {
     mkdir -p "${MPRIS_LINK%/*}" || return 1
     ln -s "$SYSROOT$MPRIS_SO" "$MPRIS_LINK" || return 1
     say "linked $MPRIS_LINK"
+}
+
+# ── Secrets in git (tools) ────────────────────────────────────────────────────────
+
+# git runs scripts/git-check-secrets before every push, in every repository (hooks in the config: git 2.54)
+GITHOOK_CMD=$HOME/.local/bin/git-check-secrets
+
+githook_on() {
+    [[ $(git config --global hook.secrets.command 2>/dev/null) == "$GITHOOK_CMD" &&
+       $(git config --global hook.secrets.event 2>/dev/null) == pre-push ]]
+}
+
+plan_githook() {
+    PLAN=()
+    githook_on && return 1
+    PLAN=("git checks the new commits for passwords and keys before every push (hook \"secrets\" in ~/.config/git/config)")
+}
+
+run_githook() {
+    githook_on && return 0
+    # git writes ~/.gitconfig when neither file exists
+    [[ -e $HOME/.gitconfig ]] || { mkdir -p "$CONFIG/git" && touch "$CONFIG/git/config"; } || return 1
+    git config --global --replace-all hook.secrets.command "$GITHOOK_CMD" || return 1
+    git config --global --replace-all hook.secrets.event pre-push || return 1
+    say "git push checks for secrets"
 }
 
 # ── Theme ─────────────────────────────────────────────────────────────────────────

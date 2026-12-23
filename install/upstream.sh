@@ -44,6 +44,13 @@ UP_KIND[signal-cli]=bin UP_VER[signal-cli]=0.14.11 UP_LINK[signal-cli]=signal-cl
 UP_URL[signal-cli:x86_64]=https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11-Linux-native.tar.gz
 UP_SHA[signal-cli:x86_64]=ec27e647a24fc308fa538bdedc5e47bb3029d4736993f3a067e5ffa3b834310a
 
+# gitleaks: finds passwords and keys in commits, for scripts/git-check-secrets
+UP_KIND[gitleaks]=bin UP_VER[gitleaks]=8.30.1 UP_LINK[gitleaks]=gitleaks
+UP_URL[gitleaks:x86_64]=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+UP_SHA[gitleaks:x86_64]=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+UP_URL[gitleaks:aarch64]=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz
+UP_SHA[gitleaks:aarch64]=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+
 # Sunshine: streams the desktop to Moonlight. The AppImage, unpacked (no FUSE needed)
 UP_KIND[sunshine]=bin UP_VER[sunshine]=2026.914.233613 UP_LINK[sunshine]=sunshine
 UP_URL[sunshine:x86_64]=https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine_2026.914.233613_x86_64.AppImage
@@ -148,6 +155,7 @@ up_install_bin() {
     case $n in
         fzf)         tar -xzf "$tmp/dl" -C "$dest.new" fzf ;;
         signal-cli)  tar -xzf "$tmp/dl" -C "$dest.new" signal-cli ;;
+        gitleaks)    tar -xzf "$tmp/dl" -C "$dest.new" gitleaks ;;
         discord)     tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         neovim)      tar -xzf "$tmp/dl" -C "$dest.new" --strip-components=1 ;;
         tree-sitter) gzip -dc "$tmp/dl" > "$dest.new/tree-sitter" && chmod 755 "$dest.new/tree-sitter" ;;

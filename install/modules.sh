@@ -123,8 +123,9 @@ M_STEPS[music]="mpris"
 
 M_TITLE[tools]="Tools"
 M_DESC[tools]="htop (in Rofi as a floating window) and xdg-utils (opens files and links with the \
-right program)."
-M_PKGS[tools]="htop xdg-utils"
+right program); gitleaks checks every git push for passwords and keys in the new commits."
+M_PKGS[tools]="htop xdg-utils @bin:gitleaks"
+M_STEPS[tools]="githook"
 
 M_TITLE[discord]="Discord"
 M_DESC[discord]="Discord (voice and text chat) from the project itself: Void may not ship it. Its launcher, version \
